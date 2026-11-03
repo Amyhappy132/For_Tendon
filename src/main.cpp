@@ -2,12 +2,13 @@
 #include <NimBLEDevice.h>
 #include <Wire.h>
 #include <math.h>
-
+#include <vector>
 // ============================================================
 // BLE 服务 / 特征值 UUID（必须与 Android 端完全一致）
 // ============================================================
-#define SERVICE_UUID        "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
-#define CHARACTERISTIC_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8"
+#define SERVICE_UUID                "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
+#define CHARACTERISTIC_UUID         "beb5483e-36e1-4688-b7f5-ea07361b26a8"
+#define CHARACTERISTIC_UUID_FOR_INS "ABCD"
 
 // ============================================================
 // 数据帧协议（与 Android BleManager 对齐）
@@ -89,6 +90,7 @@ static int   bootStillCnt  = 0;         // 开机静止计数（用于自动校�
 // 全局对象
 // ============================================================
 static NimBLECharacteristic* pCharacteristic = nullptr;
+static NimBLECharacteristic* pCharacteristic_For_Ins = nullptr; 
 static uint32_t lastTick = 0;
 static uint32_t lastUs = 0;
 static uint32_t lastDbg = 0;
@@ -114,6 +116,16 @@ class MyCharCallbacks : public NimBLECharacteristicCallbacks {
         if (!value.empty() && (value[0] == '1' || value[0] == 0x01)) {
             calibrateReq = true;   // 下一 tick 把当前 qRel 记为中立姿态
             Serial.println("收到校准指令：将当前姿态设为关节零位");
+        }
+    }
+};
+
+class instrumentCallbacks : public NimBLECharacteristicCallbacks {
+    void onWrite(NimBLECharacteristic* pC, NimBLEConnInfo& connInfo) override {
+        std::string value = pC->getValue();
+        if (!value.empty() && (value[0] == '1' || value[0] == 0xBB)) {
+            resolveFrame(value);                  //在回调中处理解析帧和指令
+            Serial.println("收到帧");
         }
     }
 };
@@ -307,6 +319,34 @@ void sendFrame(const float qJoint[4], float jointDeg) {
 }
 
 // ============================================================
+// 解析客户端的指令帧
+// ============================================================
+void resolveFrame(std::string frame){
+    if (frame.size() < 12) return;
+    uint32_t Rtime = 0;
+    uint32_t ins = 0;
+    memcpy(&Rtime,&frame[5],4);
+    memcpy(&ins,&frame[1],4);
+
+    for(int i = 0;i<32;i++){
+        if((ins >> i) & 1){
+            switch (i)
+            {
+            case 1:
+                isvibrating = true;
+                lastvirbatetime = millis();
+                break;
+            
+            default:
+                break;
+            }
+        }
+    }
+    Serial.printf("收到的震动时间:%d\n",Rtime);
+    vibrationTime = Rtime;
+}
+
+// ============================================================
 // 初始化 BLE
 // ============================================================
 void initBle() {
@@ -323,8 +363,16 @@ void initBle() {
         NIMBLE_PROPERTY::WRITE |
         NIMBLE_PROPERTY::NOTIFY
     );
+
     pCharacteristic->setCallbacks(new MyCharCallbacks());
     pCharacteristic->setValue("Hello NimBLE");
+    
+    pCharacteristic_For_Ins = pService->createCharacteristic(
+        CHARACTERISTIC_UUID_FOR_INS,
+        NIMBLE_PROPERTY::INDICATE
+    );
+
+    pCharacteristic_For_Ins->setCallbacks(new instrumentCallbacks());
 
     NimBLEAdvertising* pAdvertising = NimBLEDevice::getAdvertising();
     pAdvertising->addServiceUUID(SERVICE_UUID);
@@ -370,6 +418,15 @@ inline void vibratea(){
 }
 inline void unviratea(){
     digitalWrite(virpin,LOW);
+}
+void smart_virbate(uint32_t now){
+        if(isvibrating){
+        vibratea();
+        if((now - lastvirbatetime) > vibrationTime){
+            isvibrating = false;
+            unviratea();
+        }
+    }
 }
 void setup() {
     Serial.begin(115200);
@@ -446,13 +503,7 @@ void loop() {
         }
     }
 
-    if(isvibrating){
-        lastvirbatetime = now;
-        vibratea();
-        if((now - lastvirbatetime) > vibrationTime){
-            isvibrating = false;
-            unviratea();
-        }
-    }
+    smart_virbate(now);
+
     delay(1); //让出cpu 1ms
 }
