@@ -54,6 +54,7 @@ static const float ACCEL_SENS   = 16384.0f;                 // ±2g -> LSB/g
 static const float GYRO_SENS    = 131.0f;                   // ±250°/s -> LSB/(°/s)
 static const float G_TO_MS2     = 9.80665f;                 // g -> m/s^2
 static const float DEG_TO_RAD_F = 3.14159265358979f / 180.0f;  //和core自带的DEG_TO_RAD区分
+static const float RAD_TO_DEG_F = 180.0f / 3.14159265358979f;
 
 // ============================================================
 // 融合算法参数（与单 IMU 版本一致，去掉了位移积分）
@@ -113,6 +114,8 @@ struct Imu {
     float bgx = 0, bgy = 0, bgz = 0;         // 陀螺零偏（静止学习）
     bool  initialized = false;
     int   staticCount = 0;
+    float roll = 0;                            //  roll angle (rad -> deg)
+    float pitch = 0;                           //  pitch angle (rad -> deg)
 };
 
 static Imu s0, s1;
@@ -278,16 +281,17 @@ static void imuStep(Imu& s, float dt, float ax, float ay, float az, float gx, fl
         float wlen = sqrtf(wx * wx + wy * wy + wz * wz);  //角速度大小
         float ha = wlen * dt * 0.5f;
         float sh = sinf(ha) / wlen;  // sin(半角)/|ω|，给下面构造 dq 用
-        float dqx = wx * sh, dqy = wy * sh, dqz = wz * sh, dqw = cosf(ha);  //本步积分
+        float dqx = wx * sh, dqy = wy * sh, dqz = wz * sh, dqw = cosf(ha);  //构造积分四元数
+
         float nx = s.qw * dqx + s.qx * dqw + s.qy * dqz - s.qz * dqy;
         float ny = s.qw * dqy - s.qx * dqz + s.qy * dqw + s.qz * dqx;
         float nz = s.qw * dqz + s.qx * dqy - s.qy * dqw + s.qz * dqx;
-        float nw = s.qw * dqw - s.qx * dqx - s.qy * dqy - s.qz * dqz; //为了优化性能，所以不调用函数
+        float nw = s.qw * dqw - s.qx * dqx - s.qy * dqy - s.qz * dqz; 
         float inv = 1.0f / sqrtf(nx * nx + ny * ny + nz * nz + nw * nw); 
         s.qx = nx * inv; s.qy = ny * inv; s.qz = nz * inv; s.qw = nw * inv; //归一化
     }
 
-    // 5) 互补倾角修正（roll/pitch 绝对化；yaw 无磁力计交给陀螺）
+    // 5) 互补倾角修正（roll/pitch 绝对化；yaw 无磁力计交给陀螺） 用重力修复
     if (fabsf(amag - G) < ACC_TILT) {
         float inv = 1.0f / (amag + 1e-9f);
         float mx = s.fax * inv, my = s.fay * inv, mz = s.faz * inv;  // 实测"上"
@@ -299,22 +303,50 @@ static void imuStep(Imu& s, float dt, float ax, float ay, float az, float gx, fl
         float crz = prx * ty - pry * tx;
         float clen = sqrtf(crx * crx + cry * cry + crz * crz);
         if (clen > 1e-6f) {
-            float dot = clampf(prx * tx + pry * ty + prz * tz, -1.0f, 1.0f);  //获取误差角度
-            float ang = acosf(dot) * BETA_TILT;
-            float sh = sinf(ang * 0.5f) / clen;
-            float dqx = crx * sh, dqy = cry * sh, dqz = crz * sh, dqw = cosf(ang * 0.5f);
-            float nqx = dqw * s.qx + dqx * s.qw + dqy * s.qz - dqz * s.qy;
-            float nqy = dqw * s.qy - dqx * s.qz + dqy * s.qw + dqz * s.qx;
-            float nqz = dqw * s.qz + dqx * s.qy - dqy * s.qx + dqz * s.qw;
-            float nqw = dqw * s.qw - dqx * s.qx - dqy * s.qy - dqz * s.qz;  //四元数运算，用于修正
-            float nrm = 1.0f / sqrtf(nqx * nqx + nqy * nqy + nqz * nqz + nqw * nqw);
-            s.qx = nqx * nrm; s.qy = nqy * nrm; s.qz = nqz * nrm; s.qw = nqw * nrm; //修正并归一化
-        }
+        float dot = clampf(prx*tx + pry*ty + prz*tz, -1.0f, 1.0f);
+        float ang = acosf(dot) * BETA_TILT;
+
+        // 限幅，防止单帧大修正
+        const float MAX_CORR = 0.5f * DEG_TO_RAD_F;
+        if (ang > MAX_CORR) ang = MAX_CORR;
+
+        float sh = sinf(ang * 0.5f) / clen;
+
+        // 轴取 pr × t，机体系
+        float dqx = crx * sh;
+        float dqy = cry * sh;
+        float dqz = crz * sh;
+        float dqw = cosf(ang * 0.5f);
+
+        // q_new = q * dq（右乘）
+        float nqx = s.qw*dqx + s.qx*dqw + s.qy*dqz - s.qz*dqy;
+        float nqy = s.qw*dqy - s.qx*dqz + s.qy*dqw + s.qz*dqx;
+        float nqz = s.qw*dqz + s.qx*dqy - s.qy*dqx + s.qz*dqw;
+        float nqw = s.qw*dqw - s.qx*dqx - s.qy*dqy - s.qz*dqz;
+
+        float nrm = 1.0f / sqrtf(nqx*nqx + nqy*nqy + nqz*nqz + nqw*nqw);
+        s.qx = nqx*nrm;
+        s.qy = nqy*nrm;
+        s.qz = nqz*nrm;
+        s.qw = nqw*nrm;
+}
     }
 
     // 自愈：被毒化就复位
     if (!(isfinite(s.qx) && isfinite(s.qy) && isfinite(s.qz) && isfinite(s.qw))) {
         s.qx = 0; s.qy = 0; s.qz = 0; s.qw = 1;
+    }
+
+    // 6) 计算欧拉角：roll 和 pitch (不包含 yaw)
+    float sinr_cosp = 2.0f * (s.qw * s.qx + s.qy * s.qz);
+    float cosr_cosp = 1.0f - 2.0f * (s.qx * s.qx + s.qy * s.qy);
+    s.roll = atan2f(sinr_cosp, cosr_cosp) * RAD_TO_DEG_F;
+
+    float sinp = 2.0f * (s.qw * s.qy - s.qz * s.qx);
+    if (fabsf(sinp) >= 1.0f) {
+        s.pitch = copysignf(90.0f, sinp) * RAD_TO_DEG_F; // 万向锁
+    } else {
+        s.pitch = asinf(sinp) * RAD_TO_DEG_F;
     }
 }
 
@@ -488,6 +520,7 @@ void loop() {
             bootStillCnt++;
             if (bootStillCnt > 50) {   // ~1s
                 memcpy(qCal, qRel, sizeof(qRel));
+                bootStillCnt = 0;
                 calibrated = true;
                 Serial.println("开机自动校准：当前姿态 = 关节零位");
             }
