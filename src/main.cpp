@@ -19,8 +19,10 @@
 //               渲染端直接用它作铰链弯角，与 jointDeg 完全一致（不再裹安装偏角）
 //   [49..52]  = jointDeg: float32 LE  -> 关节角(度) = qJoint 的主旋转角
 //   [53..54]  = frame counter (uint16 LE, 每帧 +1)
-//   [55]      = CRC8 = 第 1~54 字节之和 mod 256（不含头）
-//   总长度 = 56 字节（MTU=64 可整帧发送）
+//   [55..58]  = roll 姿态相对欧拉角
+//   [59..62]  = pitch 姿态相对欧拉角
+//   [63]      = CRC8 = 第 1~54 字节之和 mod 256（不含头）
+//   总长度 = 64 字节（MTU=64 可整帧发送）
 //
 // 设计要点：
 //   - 每个 MPU6050 在 ESP32 本地以精准固定周期融合出自身绝对姿态四元数。
@@ -39,7 +41,7 @@
 //================================================================
 
 static const uint8_t FRAME_HEADER = 0xAA;
-static const uint8_t FRAME_LEN    = 56;
+static const uint8_t FRAME_LEN    = 64;  // 扩展帧：增加 roll/pitch 字段
 
 // 采样 / 融合 / 回传周期：50Hz（dt 用 micros() 实测，精准无抖动）
 static const uint32_t TICK_INTERVAL_MS = 20;
@@ -374,15 +376,19 @@ void sendFrame(const float qJoint[4], float jointDeg) {
     memcpy(&frame[41], &qJoint[2], 4);
     memcpy(&frame[45], &qJoint[3], 4);
 
-    memcpy(&frame[49], &jointDeg, 4);
+    memcpy(&frame[49], &jointDeg, 4);    // [55..58] = roll: 姿态相对欧拉角 (相对姿态的 roll)\n    memcpy(&frame[55], &s0.roll, 4);\n\n    // [59..62] = pitch: 姿态相对欧拉角 (相对姿态的 pitch)\n    memcpy(&frame[59], &s0.pitch, 4);
 
     uint16_t fc = frameCount++;
     frame[53] = (uint8_t)(fc & 0xFF);
     frame[54] = (uint8_t)((fc >> 8) & 0xFF);
 
-    uint8_t exam = 0;
-    for (uint8_t i = 1; i <= 54; i++) exam = (exam + frame[i]) & 0xFF;
-    frame[55] = exam;
+    // [63] = CRC8 over bytes 1~54 (exclude header at index 0)
+    // 注：CRC 仅覆盖 bytes 1~54 (原始传感器数据)，不包含 roll/pitch
+    uint8_t crc = 0;
+    for (uint8_t i = 1; i <= 54; i++) {
+        crc = (crc + frame[i]) & 0xFF;
+    }
+    frame[63] = crc;
 
     pCharacteristic->setValue(frame, FRAME_LEN);
     pCharacteristic->notify();
@@ -423,6 +429,9 @@ void initBle() {
     pAdvertising->setName("ESP32-C3");
     pAdvertising->setMinInterval(160);   // 100ms
     pAdvertising->setMaxInterval(160);
+
+    NimBLEDevice::setMTU(247);
+    
     pAdvertising->start();
 
     Serial.println("BLE 广播已启动，等待连接...");
