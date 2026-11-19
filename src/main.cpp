@@ -67,6 +67,44 @@ static const float ACC_TILT      = 1.2f;     // 倾角修正窗口
 static const float BETA_TILT     = 0.015f;   // 互补倾角修正强度
 static const float GYRO_DEADBAND = 0.005f;   // 陀螺死区（抹零）
 
+
+// ============================================================
+//振动参数
+// ============================================================
+
+int virpin = 3;
+uint32_t vibrationTime = 0;
+bool isvibrating = false;
+uint32_t lastvirbatetime;
+
+// ============================================================
+// 解析客户端的指令帧
+// ============================================================
+void resolveFrame(std::string frame){
+    if (frame.size() < 12) return;
+    uint32_t Rtime = 0;
+    uint32_t ins = 0;
+    memcpy(&Rtime,&frame[5],4);
+    memcpy(&ins,&frame[1],4);
+
+    for(int i = 0;i<32;i++){
+        if((ins >> i) & 1){
+            switch (i)
+            {
+            case 1:
+                isvibrating = true;
+                lastvirbatetime = millis();
+                break;
+            
+            default:
+                break;
+            }
+        }
+    }
+    Serial.printf("收到的震动时间:%d\n",Rtime);
+    vibrationTime = Rtime;
+}
+
 // ---- 单传感器融合状态 ----
 struct Imu {
     float qx = 0, qy = 0, qz = 0, qw = 1;   // 姿态四元数
@@ -318,33 +356,6 @@ void sendFrame(const float qJoint[4], float jointDeg) {
     pCharacteristic->notify();
 }
 
-// ============================================================
-// 解析客户端的指令帧
-// ============================================================
-void resolveFrame(std::string frame){
-    if (frame.size() < 12) return;
-    uint32_t Rtime = 0;
-    uint32_t ins = 0;
-    memcpy(&Rtime,&frame[5],4);
-    memcpy(&ins,&frame[1],4);
-
-    for(int i = 0;i<32;i++){
-        if((ins >> i) & 1){
-            switch (i)
-            {
-            case 1:
-                isvibrating = true;
-                lastvirbatetime = millis();
-                break;
-            
-            default:
-                break;
-            }
-        }
-    }
-    Serial.printf("收到的震动时间:%d\n",Rtime);
-    vibrationTime = Rtime;
-}
 
 // ============================================================
 // 初始化 BLE
@@ -369,7 +380,8 @@ void initBle() {
     
     pCharacteristic_For_Ins = pService->createCharacteristic(
         CHARACTERISTIC_UUID_FOR_INS,
-        NIMBLE_PROPERTY::INDICATE
+        NIMBLE_PROPERTY::INDICATE |
+        NIMBLE_PROPERTY::WRITE
     );
 
     pCharacteristic_For_Ins->setCallbacks(new instrumentCallbacks());
@@ -409,10 +421,7 @@ void initMpu() {
 }
 
 //震动功能
-int virpin = 3;
-uint32_t vibrationTime = 0;
-bool isvibrating = false;
-uint32_t lastvirbatetime;
+
 inline void vibratea(){
     digitalWrite(virpin,HIGH);
 }
