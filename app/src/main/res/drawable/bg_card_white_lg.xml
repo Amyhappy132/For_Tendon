@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「添加设备」页的大圆角白色设备卡片 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/card_bg" />
+    <corners android:radius="@dimen/card_radius_lg" />
+</shape>

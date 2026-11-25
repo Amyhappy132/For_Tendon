@@ -1,0 +1,15 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Night variant: keep brand readable, darken surfaces -->
+    <style name="Theme.TendonAI" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorPrimaryDark">@color/primary_dark</item>
+        <item name="colorOnPrimary">@color/on_primary</item>
+        <item name="colorSecondary">@color/tcm</item>
+        <item name="android:colorBackground">#16191A</item>
+        <item name="colorSurface">#1F2426</item>
+        <item name="colorOnSurface">#EDEFF0</item>
+        <item name="android:statusBarColor">#16191A</item>
+        <item name="android:navigationBarColor">#16191A</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

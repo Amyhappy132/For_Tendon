@@ -1,0 +1,107 @@
+package com.example.tendonai;
+
+import android.os.Bundle;
+
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.fragment.app.Fragment;
+
+import com.example.tendonai.ble.BleManager;
+import com.example.tendonai.data.MetricsStore;
+import com.example.tendonai.fragment.BandFragment;
+import com.example.tendonai.fragment.CommandFragment;
+import com.example.tendonai.fragment.DataFragment;
+import com.example.tendonai.fragment.HomeFragment;
+import com.google.android.material.bottomnavigation.BottomNavigationView;
+
+/**
+ * 4 个 Tab 的宿主 Activity。
+ *
+ * 导航顺序：首页 / 指令发送 / 手环连接 / 数据
+ *   - 原来的「我的」已移除；
+ *   - 「数据」移到最右（第 4 位）；
+ *   - 原来的第 2 位改成「指令发送」。
+ *
+ * 这里只负责切页面 + 把 MetricsStore 挂到 BLE 上，
+ * 业务数据全部由各 Fragment 从 MetricsStore 取。
+ */
+public class MainActivity extends AppCompatActivity {
+
+    private BottomNavigationView bottomNav;
+    private int currentTab = R.id.nav_home;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        // 把指标仓库挂到 BLE 上：不管当前在哪个 Tab，都能持续累加 jointDeg
+        MetricsStore.get(this).attach();
+
+        bottomNav = findViewById(R.id.bottom_nav);
+        bottomNav.setOnItemSelectedListener(item -> {
+            currentTab = item.getItemId();
+            return selectFragment(currentTab);
+        });
+
+        // 恢复上次选中的 Tab（旋转屏幕 / 重建时）
+        if (savedInstanceState != null) {
+            currentTab = savedInstanceState.getInt("currentTab", R.id.nav_home);
+            bottomNav.setSelectedItemId(currentTab);
+        } else {
+            selectFragment(R.id.nav_home);
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        // 已配对过 ESP32-C3 且权限齐全时静默重连，首页/数据页才有实时数据
+        BleManager.get(this).autoReconnectIfPossible();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // 退到后台时把当天的统计落盘
+        MetricsStore.get(this).flush();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("currentTab", currentTab);
+    }
+
+    /** 供首页点「未连接」时跳到手环页。 */
+    public void openBandTab() {        if (bottomNav != null) {
+            bottomNav.setSelectedItemId(R.id.nav_band);
+        }
+    }
+
+    /** 根据底部导航 id 切换 Fragment。 */
+    private boolean selectFragment(int itemId) {
+        if (isFinishing() || isDestroyed()) return false;
+
+        Fragment fragment;
+        if (itemId == R.id.nav_home) {
+            fragment = new HomeFragment();
+        } else if (itemId == R.id.nav_command) {
+            fragment = new CommandFragment();
+        } else if (itemId == R.id.nav_band) {
+            fragment = new BandFragment();
+        } else if (itemId == R.id.nav_data) {
+            fragment = new DataFragment();
+        } else {
+            return false;
+        }
+
+        // commitAllowingStateLoss：从后台恢复 / 锁屏瞬间切 Tab 时，
+        // onSaveInstanceState 已经执行，commit() 会抛 IllegalStateException。
+        getSupportFragmentManager()
+                .beginTransaction()
+                .replace(R.id.fragment_container, fragment)
+                .commitAllowingStateLoss();
+
+        return true;
+    }
+}

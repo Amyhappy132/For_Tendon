@@ -1,0 +1,831 @@
+package com.example.tendonai.ble;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanRecord;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelUuid;
+import android.util.Log;
+
+import androidx.core.content.ContextCompat;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * ESP32-C3 BLE 连接管理（单例，进程内共享一条 GATT 连接）。
+ *
+ * 职责：
+ *   - 运行时权限判断（Android 12+ / Android 11- 两套）
+ *   - 扫描并过滤 ESP32-C3（按广播名或 Service UUID）
+ *   - 连接 GATT、请求 MTU 64、发现服务、订阅 56 字节 NOTIFY 帧
+ *   - 解析帧并分发给 Listener（主线程回调）
+ *   - 下行：校准指令、0xBB 指令帧（振动等）
+ *   - RSSI 轮询、帧率统计、断线自动重连
+ *
+ * 用法：
+ *   BleManager mgr = BleManager.get(context);
+ *   mgr.addListener(listener);
+ *   mgr.startScan();                       // 找到后自动连接
+ *   mgr.connect(savedAddress);            // 或直连已保存设备
+ *   mgr.calibrate();
+ *   mgr.vibrate(300);
+ *
+ * 所有回调都在主线程，可直接更新 UI。
+ */
+public final class BleManager {
+    private static final String TAG = "BleManager";
+
+
+    // ============================================================
+    // 状态与回调
+    // ============================================================
+
+    public enum State {
+        IDLE,           // 未连接
+        SCANNING,       // 扫描中
+        CONNECTING,     // 正在建立 GATT
+        CONNECTED,      // GATT 已连上，等待服务发现
+        READY,          // NOTIFY 已开启，正在收 50Hz 数据
+        DISCONNECTED    // 已断开
+    }
+
+    public interface Listener {
+        /** 连接状态变化；message 为可直接展示的中文提示。 */
+        void onStateChanged(State state, String message);
+
+        /** 收到一帧有效姿态数据（已通过 CRC 校验）。 */
+        void onFrame(BleProtocol.ImuFrame frame);
+
+        /** 信号质量与实时帧率（约每 1~2 秒一次）。 */
+        void onSignal(int rssiDbm, int fps);
+
+        /** 非致命异常 / 需要用户处理的提示。 */
+        void onError(String message);
+
+        /** 「添加设备」扫描模式下每发现一台 ESP32-C3 回调一次（不自动连接）。 */
+        default void onDeviceFound(String name, String address, int rssiDbm) { }
+    }
+
+    private static final String PREF_NAME = "tendonai_ble";
+    private static final String PREF_LAST_ADDRESS = "last_device_address";
+
+    private static final long SCAN_TIMEOUT_MS   = 12_000L;
+    private static final long RSSI_PERIOD_MS    = 2_000L;
+    private static final long MTU_FALLBACK_MS   = 1_500L;
+    private static final int  MAX_RECONNECT     = 3;
+
+    private static volatile BleManager sInstance;
+
+    /** 获取单例。请在有权限之后使用场景中使用；构造本身不触发任何蓝牙调用。 */
+    public static BleManager get(Context context) {
+        if (sInstance == null) {
+            synchronized (BleManager.class) {
+                if (sInstance == null) sInstance = new BleManager(context.getApplicationContext());
+            }
+        }
+        return sInstance;
+    }
+
+    // ============================================================
+    // 字段
+    // ============================================================
+
+    private final Context app;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final SharedPreferences prefs;
+    private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
+
+    private final BluetoothManager btManager;
+    private final BluetoothAdapter adapter;
+
+    private BluetoothLeScanner scanner;
+    private BluetoothGatt gatt;
+    private BluetoothGattCharacteristic dataChar;
+    private BluetoothGattCharacteristic insChar;
+
+    private volatile State state = State.IDLE;
+    private volatile String connectedAddress;
+    private volatile BleProtocol.ImuFrame lastFrame;
+
+    private boolean userInitiatedDisconnect;
+    private boolean servicesDiscoveryStarted;
+    private int reconnectAttempts;
+
+    /** true = 「添加设备」模式：只上报发现的设备，不自动连接。 */
+    private volatile boolean pickerMode;
+    private final java.util.Set<String> pickerSeen = java.util.Collections.synchronizedSet(
+            new java.util.HashSet<String>());
+
+    // 帧率统计
+    private long fpsWindowStart;
+    private int fpsFrameCount;
+    private volatile int currentFps;
+    private volatile int currentRssi = Integer.MIN_VALUE;
+
+    // 部分机型在 API 33+ 会同时回调新旧两个 onCharacteristicChanged，
+    // 用「帧计数 + 时间窗」去重，避免关节角重复刷新 / 帧率翻倍
+    private int lastFrameCounter = -1;
+    private long lastFrameAtMs;
+
+    /**
+     * 64 字节帧在 MTU 不够时会被协议栈拆成多个 NOTIFY，这里负责拼回整帧。
+     * 见 BleProtocol.FrameAssembler。
+     */
+    private final BleProtocol.FrameAssembler assembler = new BleProtocol.FrameAssembler();
+
+    private BleManager(Context appContext) {
+        this.app = appContext;
+        this.prefs = appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        this.btManager = (BluetoothManager) appContext.getSystemService(Context.BLUETOOTH_SERVICE);
+        this.adapter = (btManager != null) ? btManager.getAdapter() : null;
+    }
+
+    // ============================================================
+    // 权限 / 环境
+    // ============================================================
+
+    /** 当前系统需要的运行时权限数组。 */
+    public static String[] requiredPermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {   // Android 12+
+            return new String[] {
+                    Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_CONNECT
+            };
+        }
+        return new String[] { Manifest.permission.ACCESS_FINE_LOCATION };
+    }
+
+    /** 是否所有必需权限都已授予。 */
+    public boolean hasAllPermissions() {
+        for (String p : requiredPermissions()) {
+            if (ContextCompat.checkSelfPermission(app, p) != PackageManager.PERMISSION_GRANTED) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public boolean isBleAvailable() {
+        return adapter != null && app.getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE);
+    }
+
+    /**
+     * 蓝牙是否开启。
+     *
+     * Android 12+ 上 adapter.isEnabled() 需要 BLUETOOTH_CONNECT 权限；权限被系统
+     * 撤销、或部分 ROM 在权限竞态时会抛 SecurityException。这里必须吞掉并返回
+     * false，否则从 onStart() 的静默重连路径一路抛到主线程直接闪退。
+     */
+    public boolean isBluetoothEnabled() {
+        if (adapter == null) return false;
+        try {
+            return adapter.isEnabled();
+        } catch (SecurityException e) {
+            return false;
+        }
+    }
+
+    /** Android 11 及以下：BLE 扫描还要求系统定位开关处于开启状态。 */
+    public boolean isLocationServiceOn() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return true;
+        android.location.LocationManager lm =
+                (android.location.LocationManager) app.getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) return lm.isLocationEnabled();
+        try {
+            return android.provider.Settings.Secure.getInt(app.getContentResolver(),
+                    android.provider.Settings.Secure.LOCATION_MODE)
+                    != android.provider.Settings.Secure.LOCATION_MODE_OFF;
+        } catch (android.provider.Settings.SettingNotFoundException e) {
+            return false;
+        }
+    }
+
+    // ============================================================
+    // Listener 注册
+    // ============================================================
+
+    public void addListener(Listener l) {
+        if (l != null && !listeners.contains(l)) listeners.add(l);
+    }
+
+    public void removeListener(Listener l) {
+        if (l != null) listeners.remove(l);
+    }
+
+    /** 保证回调一定在主线程执行，UI 可直接更新。 */
+    private void runOnMain(Runnable action) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action.run();
+        else main.post(action);
+    }
+
+    private void emitState(State s, String msg) {
+        state = s;
+        runOnMain(() -> {
+            for (Listener l : listeners) l.onStateChanged(s, msg);
+        });
+    }
+
+    private void emitFrame(BleProtocol.ImuFrame f) {
+        runOnMain(() -> {
+            for (Listener l : listeners) l.onFrame(f);
+        });
+    }
+
+    private void emitSignal() {
+        int rssi = currentRssi;
+        int fps = currentFps;
+        runOnMain(() -> {
+            for (Listener l : listeners) l.onSignal(rssi, fps);
+        });
+    }
+
+    private void emitError(String msg) {
+        runOnMain(() -> {
+            for (Listener l : listeners) l.onError(msg);
+        });
+    }
+
+    private void emitDeviceFound(String name, String address, int rssi) {
+        runOnMain(() -> {
+            for (Listener l : listeners) l.onDeviceFound(name, address, rssi);
+        });
+    }
+
+    // ============================================================
+    // 扫描
+    // ============================================================
+
+    private final Runnable scanTimeout = new Runnable() {
+        @Override
+        public void run() {
+            if (state == State.SCANNING) {
+                boolean wasPicker = pickerMode;
+                stopScanInternal();
+                if (wasPicker) {
+                    // 「添加设备」列表里保留已发现的设备，不弹"未找到"提示
+                    emitState(State.IDLE, app.getString(com.example.tendonai.R.string.ble_state_idle));
+                } else {
+                    emitState(State.IDLE, app.getString(com.example.tendonai.R.string.ble_scan_timeout));
+                }
+            }
+        }
+    };
+
+    /** 开始扫描；命中 ESP32-C3 后自动连接。 */
+    public void startScan() {
+        startScan(false);
+    }
+
+    /** 「添加设备」模式：持续上报发现的设备，由 UI 列表让用户选择后再连接。 */
+    public void startScanForDevices() {
+        pickerSeen.clear();
+        startScan(true);
+    }
+
+    @SuppressLint("MissingPermission")
+    private void startScan(boolean picker) {
+        pickerMode = picker;
+        if (!isBleAvailable()) {
+            emitError(app.getString(com.example.tendonai.R.string.ble_not_supported));
+            return;
+        }
+        if (!hasAllPermissions()) {
+            emitError(app.getString(com.example.tendonai.R.string.ble_need_permission));
+            return;
+        }
+        if (!isBluetoothEnabled()) {
+            emitError(app.getString(com.example.tendonai.R.string.ble_enable_bluetooth));
+            return;
+        }
+        if (!isLocationServiceOn()) {
+            emitError(app.getString(com.example.tendonai.R.string.ble_need_location));
+            return;
+        }
+
+        userInitiatedDisconnect = false;
+        reconnectAttempts = 0;
+        stopScanInternal();
+        main.removeCallbacks(scanTimeout);
+
+        scanner = adapter.getBluetoothLeScanner();
+        if (scanner == null) {
+            emitError(app.getString(com.example.tendonai.R.string.ble_not_supported));
+            return;
+        }
+
+        // 不加 ScanFilter：部分机型对名称过滤支持不一致，统一在回调里按
+        // 广播名 / Service UUID 过滤，兼容性最好。
+        ScanSettings settings = new ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setReportDelay(0)
+                .build();
+
+        emitState(State.SCANNING, app.getString(com.example.tendonai.R.string.ble_state_scanning));
+        scanner.startScan(null, settings, scanCallback);
+        main.postDelayed(scanTimeout, SCAN_TIMEOUT_MS);
+    }
+
+    private final ScanCallback scanCallback = new ScanCallback() {
+        @Override
+        public void onScanResult(int callbackType, ScanResult result) {
+            if (state != State.SCANNING) return;
+            BluetoothDevice device = result.getDevice();
+            if (!isTargetDevice(result)) return;
+
+            if (pickerMode) {
+                if (pickerSeen.add(device.getAddress())) {
+                    String name = safeDeviceName(result);
+                    emitDeviceFound(name, device.getAddress(), result.getRssi());
+                }
+                return;
+            }
+
+            // 命中目标：停扫描并连接
+            stopScanInternal();
+            connect(device);
+        }
+
+        @Override
+        public void onBatchScanResults(List<ScanResult> results) {
+            if (state != State.SCANNING) return;
+            for (ScanResult r : results) {
+                if (!isTargetDevice(r)) continue;
+                BluetoothDevice d = r.getDevice();
+                if (pickerMode) {
+                    if (pickerSeen.add(d.getAddress())) {
+                        emitDeviceFound(safeDeviceName(r), d.getAddress(), r.getRssi());
+                    }
+                } else {
+                    stopScanInternal();
+                    connect(d);
+                    return;
+                }
+            }
+        }
+
+        @Override
+        public void onScanFailed(int errorCode) {
+            stopScanInternal();
+            emitState(State.IDLE, String.format(Locale.getDefault(), "扫描失败 (code=%d)", errorCode));
+        }
+    };
+
+    @SuppressLint("MissingPermission")
+    private boolean isTargetDevice(ScanResult result) {
+        BluetoothDevice d = result.getDevice();
+        ScanRecord rec = result.getScanRecord();
+
+        String name = null;
+        try { name = d.getName(); } catch (SecurityException ignored) { }
+        if (name == null && rec != null) name = rec.getDeviceName();
+        if (name != null && name.contains(BleProtocol.DEVICE_NAME)) return true;
+
+        if (rec != null && rec.getServiceUuids() != null) {
+            for (ParcelUuid pu : rec.getServiceUuids()) {
+                if (pu != null && BleProtocol.SERVICE_UUID.equals(pu.getUuid())) return true;
+            }
+        }
+        return false;
+    }
+
+    @SuppressLint("MissingPermission")
+    private String safeDeviceName(ScanResult result) {
+        ScanRecord rec = result.getScanRecord();
+        String name = null;
+        try { name = result.getDevice().getName(); } catch (SecurityException ignored) { }
+        if (name == null && rec != null) name = rec.getDeviceName();
+        return (name == null || name.isEmpty()) ? BleProtocol.DEVICE_NAME : name;
+    }
+
+    private void stopScanInternal() {
+        main.removeCallbacks(scanTimeout);
+        if (scanner != null && hasAllPermissions() && isBluetoothEnabled()) {
+            try { scanner.stopScan(scanCallback); } catch (SecurityException ignored) { }
+        }
+        scanner = null;
+    }
+
+    public void stopScan() {
+        pickerMode = false;
+        stopScanInternal();
+        if (state == State.SCANNING) emitState(State.IDLE, app.getString(com.example.tendonai.R.string.ble_state_idle));
+    }
+
+    // ============================================================
+    // 连接
+    // ============================================================
+
+    /** 直连已保存的设备地址（MAC）。 */
+    @SuppressLint("MissingPermission")
+    public void connect(String address) {
+        if (address == null || !BluetoothAdapter.checkBluetoothAddress(address)) return;
+        if (!hasAllPermissions() || !isBluetoothEnabled()) {
+            emitError(app.getString(com.example.tendonai.R.string.ble_enable_bluetooth));
+            return;
+        }
+        connect(adapter.getRemoteDevice(address));
+    }
+
+    @SuppressLint("MissingPermission")
+    public void connect(BluetoothDevice device) {
+        if (device == null) return;
+        if (!hasAllPermissions()) {
+            emitError(app.getString(com.example.tendonai.R.string.ble_need_permission));
+            return;
+        }
+        pickerMode = false;
+        stopScanInternal();
+        closeGatt();
+
+        userInitiatedDisconnect = false;
+        connectedAddress = device.getAddress();
+        servicesDiscoveryStarted = false;
+        dataChar = null;
+        insChar = null;
+
+        emitState(State.CONNECTING, app.getString(com.example.tendonai.R.string.ble_state_connecting));
+        // autoConnect=false：连接更快、更可控；TRANSPORT_LE 强制走 BLE
+        gatt = device.connectGatt(app, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
+        if (gatt == null) {
+            emitState(State.IDLE, app.getString(com.example.tendonai.R.string.ble_state_error));
+            scheduleReconnect();
+        }
+    }
+
+    /**
+     * 静默重连：仅在「权限已授予 + 蓝牙已开 + 有已保存设备 + 当前未连接」时连接。
+     * 适合在 Activity.onStart() 调用，不会在首次安装时弹出权限框。
+     */
+    public void autoReconnectIfPossible() {
+        if (isReady() || state == State.CONNECTING || state == State.SCANNING) return;
+        if (!hasAllPermissions() || !isBluetoothEnabled()) return;
+        String saved = getSavedAddress();
+        if (saved != null) connect(saved);
+    }
+
+    /** 主动断开（不会触发自动重连）。 */
+    @SuppressLint("MissingPermission")
+    public void disconnect() {
+        userInitiatedDisconnect = true;
+        stopScanInternal();
+        stopRssiPolling();
+        closeGatt();
+        emitState(State.DISCONNECTED, app.getString(com.example.tendonai.R.string.ble_state_disconnected));
+    }
+
+    @SuppressLint("MissingPermission")
+    private void closeGatt() {
+        if (gatt != null) {
+            try {
+                gatt.disconnect();
+                gatt.close();
+            } catch (SecurityException ignored) { }
+            gatt = null;
+        }
+    }
+
+    private void scheduleReconnect() {
+        if (userInitiatedDisconnect) return;
+        if (reconnectAttempts >= MAX_RECONNECT) return;
+        String addr = connectedAddress;
+        if (addr == null) addr = prefs.getString(PREF_LAST_ADDRESS, null);
+        if (addr == null) return;
+
+        reconnectAttempts++;
+        final String target = addr;
+        main.postDelayed(() -> {
+            if (!userInitiatedDisconnect && state != State.READY && state != State.CONNECTING) {
+                emitState(State.IDLE, app.getString(com.example.tendonai.R.string.ble_connect_failed));
+                connect(target);
+            }
+        }, 2000L * reconnectAttempts);
+    }
+
+    // ============================================================
+    // GATT 回调
+    // ============================================================
+
+    private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
+
+        @Override
+        public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+            main.post(() -> {
+                if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                    if (connectedAddress != null) {
+                        prefs.edit().putString(PREF_LAST_ADDRESS, connectedAddress).apply();
+                    }
+                    reconnectAttempts = 0;
+                    emitState(State.CONNECTED, app.getString(com.example.tendonai.R.string.ble_state_connected));
+
+                    // 64 字节整帧需要 MTU ≥ 67（+3 字节 ATT 头）。
+                    // 拿不到大 MTU 也能工作：FrameAssembler 会把碎片拼起来。
+                    assembler.reset();
+
+                    // 关键：默认连接间隔由手机主导（实测荣耀 Note 10 给到 48.8ms），
+                    // 一个间隔只能送一包 64 字节帧 → 实测只有 19Hz。
+                    // 请求 HIGH 优先级后间隔降到 11.25~15ms，才跑得满 50Hz。
+                    requestHighPriority(g);
+
+                    boolean mtuRequested = false;
+                    try { mtuRequested = g.requestMtu(BleProtocol.REQUEST_MTU); }
+                    catch (SecurityException ignored) { }
+
+                    if (!mtuRequested) startServicesDiscovery(g);
+                    main.postDelayed(() -> { if (!servicesDiscoveryStarted) startServicesDiscovery(g); },
+                            MTU_FALLBACK_MS);
+
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    stopRssiPolling();
+                    dataChar = null;
+                    insChar = null;
+                    assembler.reset();      // 丢掉半帧，避免下次连上后拼错
+                    emitState(State.DISCONNECTED,
+                            app.getString(com.example.tendonai.R.string.ble_state_disconnected));
+                    if (!userInitiatedDisconnect) scheduleReconnect();
+                }
+            });
+        }
+
+        @Override
+        public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
+            main.post(() -> startServicesDiscovery(g));
+        }
+
+        @Override
+        public void onServicesDiscovered(BluetoothGatt g, int status) {
+            main.post(() -> {
+                servicesDiscoveryStarted = true;
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    emitError(app.getString(com.example.tendonai.R.string.ble_service_missing));
+                    return;
+                }
+                boolean ok = bindCharacteristics(g);
+                if (!ok) {
+                    emitError(app.getString(com.example.tendonai.R.string.ble_service_missing));
+                    return;
+                }
+                enableNotifications(g, dataChar);
+                // 服务发现完成后再要一次：部分 ROM 只在 GATT 就绪后才接受参数更新
+                requestHighPriority(g);
+                // 即使 CCCD 写入回调没来，也允许 UI 进入 READY（数据仍能到达）
+                main.postDelayed(() -> {
+                    if (state == State.CONNECTED || state == State.READY) {
+                        if (state != State.READY) {
+                            emitState(State.READY, app.getString(com.example.tendonai.R.string.ble_state_ready));
+                        }
+                        startRssiPolling();
+                    }
+                }, 800L);
+            });
+        }
+
+        @Override
+        public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
+            main.post(() -> {
+                if (status == BluetoothGatt.GATT_SUCCESS && state != State.READY) {
+                    emitState(State.READY, app.getString(com.example.tendonai.R.string.ble_state_ready));
+                    startRssiPolling();
+                }
+            });
+        }
+
+        // API < 33
+        @Override
+        @SuppressWarnings("deprecation")
+        public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
+            handleIncoming(c.getValue());
+        }
+
+        // API 33+
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt g,
+                                            BluetoothGattCharacteristic c,
+                                            byte[] value) {
+            handleIncoming(value);
+        }
+
+        @Override
+        public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
+            // 下行指令完成确认；如需重试可在这里处理
+        }
+
+        @Override
+        public void onReadRemoteRssi(BluetoothGatt g, int rssi, int status) {
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                main.post(() -> {
+                    currentRssi = rssi;
+                    emitSignal();
+                });
+            }
+        }
+    };
+
+    private void handleIncoming(byte[] raw) {
+        if (raw == null || raw.length == 0) return;
+        assembler.feed(raw);
+        BleProtocol.ImuFrame f;
+        while ((f = assembler.next()) != null) {
+            handleFrame(f);
+        }
+    }
+
+    private synchronized void handleFrame(BleProtocol.ImuFrame f) {
+        // 去重：同一帧计数在极短时间内重复到达（新旧回调同时触发）只算一次
+        long stamp = f.receivedAtMs;
+        if (f.frameCounter == lastFrameCounter && (stamp - lastFrameAtMs) < 5L) return;
+        lastFrameCounter = f.frameCounter;
+        lastFrameAtMs = stamp;
+        lastFrame = f;
+
+        // 帧率统计（1 秒窗口）
+        long now = System.currentTimeMillis();
+        if (fpsWindowStart == 0) fpsWindowStart = now;
+        fpsFrameCount++;
+        if (now - fpsWindowStart >= 1000L) {
+            currentFps = (int) (fpsFrameCount * 1000L / (now - fpsWindowStart));
+            fpsFrameCount = 0;
+            fpsWindowStart = now;
+            emitSignal();
+        }
+
+        emitFrame(f);
+    }
+
+    @SuppressLint("MissingPermission")
+    /**
+     * 请求高优先级连接（连接间隔尽量小）。
+     *
+     * 不调用的话，连接间隔由手机与系统共同决定；荣耀 / 华为在 Android 9 上
+     * 常见 48.8ms，一个间隔只送得走一包 64 字节帧，50Hz 会被压成 20Hz 左右，
+     * 界面上的「采样帧率」就一直上不去，柱状图也显得很稀。
+     */
+    private void requestHighPriority(BluetoothGatt g) {
+        if (g == null) return;
+        try {
+            g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
+            Log.i(TAG, "已请求高优先级连接（目标连接间隔 11.25~15ms）");
+        } catch (SecurityException e) {
+            Log.w(TAG, "请求高优先级连接被拒绝: " + e.getMessage());
+        }
+    }
+
+    private void startServicesDiscovery(BluetoothGatt g) {
+        if (servicesDiscoveryStarted || g == null) return;
+        servicesDiscoveryStarted = true;
+        try { g.discoverServices(); }
+        catch (SecurityException ignored) { servicesDiscoveryStarted = false; }
+    }
+
+    /** 找到约定的服务 / 数据特征 / 指令特征。 */
+    private boolean bindCharacteristics(BluetoothGatt g) {
+        BluetoothGattService service = g.getService(BleProtocol.SERVICE_UUID);
+        if (service == null) return false;
+
+        dataChar = service.getCharacteristic(BleProtocol.DATA_UUID);
+
+        // INS 特征用短 UUID "ABCD" 声明，部分 NimBLE 版本暴露形式不同 → 兜底遍历
+        insChar = service.getCharacteristic(BleProtocol.INS_UUID);
+        if (insChar == null) {
+            for (BluetoothGattCharacteristic c : service.getCharacteristics()) {
+                if (BleProtocol.isInsCharacteristic(c.getUuid())) {
+                    insChar = c;
+                    break;
+                }
+            }
+        }
+        return dataChar != null;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void enableNotifications(BluetoothGatt g, BluetoothGattCharacteristic c) {
+        if (g == null || c == null || !hasAllPermissions()) return;
+        try {
+            g.setCharacteristicNotification(c, true);
+            BluetoothGattDescriptor cccd = c.getDescriptor(BleProtocol.CCCD_UUID);
+            if (cccd == null) return;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+            } else {
+                cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                g.writeDescriptor(cccd);
+            }
+        } catch (SecurityException ignored) { }
+    }
+
+    // ============================================================
+    // 下行指令
+    // ============================================================
+
+    /** 下发校准指令（写 0x01 到 DATA 特征），固件把当前姿态记为关节零位。 */
+    public void calibrate() {
+        writeTo(dataChar, BleProtocol.calibrationCommand());
+    }
+
+    /** 触发一次振动提醒。durationMs 为整数毫秒。 */
+    public void vibrate(int durationMs) {
+        writeTo(insChar, BleProtocol.vibrationCommand(durationMs));
+    }
+
+    /** 通用 0xBB 指令帧（自定义位掩码）。 */
+    public void sendCommand(int commandBits, int vibrationMs) {
+        writeTo(insChar, BleProtocol.buildCommandFrame(commandBits, vibrationMs));
+    }
+
+    @SuppressLint("MissingPermission")
+    private void writeTo(BluetoothGattCharacteristic c, byte[] value) {
+        if (gatt == null || c == null || value == null) return;
+        if (!hasAllPermissions()) return;
+        main.post(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    gatt.writeCharacteristic(c, value,
+                            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                } else {
+                    c.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                    c.setValue(value);
+                    gatt.writeCharacteristic(c);
+                }
+            } catch (SecurityException ignored) { }
+        });
+    }
+
+    // ============================================================
+    // RSSI 轮询
+    // ============================================================
+
+    private final Runnable rssiTask = new Runnable() {
+        @Override
+        public void run() {
+            if (gatt != null && (state == State.READY || state == State.CONNECTED)) {
+                try {
+                    if (hasAllPermissions()) gatt.readRemoteRssi();
+                } catch (SecurityException ignored) { }
+                main.postDelayed(this, RSSI_PERIOD_MS);
+            }
+        }
+    };
+
+    private void startRssiPolling() {
+        main.removeCallbacks(rssiTask);
+        main.post(rssiTask);
+    }
+
+    private void stopRssiPolling() {
+        main.removeCallbacks(rssiTask);
+    }
+
+    // ============================================================
+    // 只读状态
+    // ============================================================
+
+    public State getState() { return state; }
+    public boolean isReady() { return state == State.READY; }
+    public BleProtocol.ImuFrame getLastFrame() { return lastFrame; }
+    public int getCurrentRssi() { return currentRssi; }
+    public int getCurrentFps() { return currentFps; }
+    public String getConnectedAddress() { return connectedAddress; }
+
+    public String getSavedAddress() {
+        return prefs.getString(PREF_LAST_ADDRESS, null);
+    }
+
+    public void saveAddress(String address) {
+        if (address != null) prefs.edit().putString(PREF_LAST_ADDRESS, address).apply();
+    }
+
+    /** 页面销毁时调用：注销监听（不主动断开，方便切换 Tab 时保持连接）。 */
+    public void release(Listener l) {
+        removeListener(l);
+    }
+
+    /** 整个 App 退出时调用。 */
+    public void destroy() {
+        userInitiatedDisconnect = true;
+        stopScanInternal();
+        stopRssiPolling();
+        closeGatt();
+        listeners.clear();
+    }
+}
