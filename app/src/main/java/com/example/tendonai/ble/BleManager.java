@@ -1276,6 +1276,14 @@ public final class BleManager {
         if (address != null) prefs.edit().putString(PREF_LAST_ADDRESS, address).apply();
     }
 
+    /**
+     * 忘记已保存的装置：清掉地址，之后启动 / 回到页面都不会再自动连它。
+     * 换了一台新板子、或者把旧板子送人时用得上。
+     */
+    public void forgetAddress() {
+        prefs.edit().remove(PREF_LAST_ADDRESS).apply();
+    }
+
     /** 页面销毁时调用：注销监听（不主动断开，方便切换 Tab 时保持连接）。 */
     public void release(Listener l) {
         removeListener(l);

@@ -164,9 +164,9 @@
     <!-- ===== Band connection (手环连接) ===== -->
     <string name="nav_band">手环连接</string>
     <string name="band_title">设备</string>
-    <string name="band_sub">JIN\'AN BAND</string>
-    <string name="band_sub_online">JIN\'AN BAND · 已连接</string>
-    <string name="band_sub_offline">JIN\'AN BAND · 未连接</string>
+    <string name="band_sub">ESP32-C3 装置</string>
+    <string name="band_sub_online">ESP32-C3 装置 · 已连接</string>
+    <string name="band_sub_offline">ESP32-C3 装置 · 未连接</string>
     <string name="band_online_short">在线</string>
     <string name="band_offline_short">离线</string>
     <string name="band_watch">手环</string>
@@ -193,8 +193,9 @@
     <string name="band_temp2_value">良好</string>
     <string name="band_calib_note">以上均由关节姿态帧实时推算；固件未上报的字段（电量、温度、贴合压力）显示为 --。</string>
     <string name="band_my_devices">我的设备</string>
-    <string name="band_add">+ 添加设备</string>
-    <string name="band_dev1">腱安 手环 · 佩戴版</string>
+    <string name="band_add">搜索附近设备</string>
+    <string name="band_add_sub">打开装置电源，靠近手机后点这里</string>
+    <string name="band_dev1">还没有添加装置</string>
     <string name="band_dev1_sub">未连接</string>
     <string name="band_dev2">腱安 手环 · 同款加强款</string>
     <string name="band_dev2_sub">已配对 · 电量 52%</string>
@@ -249,26 +250,54 @@
     <string name="ble_device_offline">未连接</string>
 
     <!-- ===== 设备雷达盘 / 添加设备页 ===== -->
-    <string name="band_model">JA-W1 PRO</string>
+    <string name="band_model">ESP32-C3</string>
     <string name="band_scanning">SCANNING...</string>
     <string name="band_fps_label">采样帧率</string>
     <string name="band_fps_value">--</string>
     <string name="band_fps_value_fmt">%1$d Hz</string>
     <string name="band_fps_idle">—</string>
-    <string name="band_add_title">添加设备</string>
-    <string name="band_add_hint">请确保手带指示灯呈绿色闪烁</string>
+    <string name="band_add_title">搜索装置</string>
+    <string name="band_add_hint">把装置靠近手机，开机会自动广播</string>
     <string name="band_close">关闭</string>
     <string name="band_found_prefix">已发现</string>
     <string name="band_found_suffix">台可用设备</string>
     <string name="band_scan_zero">0</string>
-    <string name="band_pair">配对</string>
+    <string name="band_pair">连接</string>
     <string name="band_unknown">未知设备</string>
     <string name="band_unknown_sub">已加密，非本品牌设备</string>
     <string name="band_unavailable">不可用</string>
-    <string name="band_add_footer">仅支持 JIN\'AN 品牌手环，其它设备不会显示</string>
+    <string name="band_add_footer">只列出本项目的装置；手机已连上别的蓝牙音箱之类不会出现在这里</string>
     <string name="band_scan_device_name">筋安手带 · 拇指加强款</string>
     <string name="band_scan_device_sub">JA-T2 · 距离约 1.2m</string>
-    <string name="band_scan_item_fmt">%1$s · RSSI %2$d dBm · 距离约 %3$.1fm</string>
+
+    <!-- 连接页主按钮：一个入口，文案跟着状态走 -->
+    <string name="band_cta_connect">搜索并连接装置</string>
+    <string name="band_cta_scanning">正在搜索…（点此停止）</string>
+    <string name="band_cta_connecting">正在连接…（点此取消）</string>
+    <string name="band_cta_ready">已连接 · 点此断开</string>
+
+    <!-- 设备行 -->
+    <string name="band_row_ready">已连接 · 点按可断开或忘记</string>
+    <string name="band_row_off">未连接 · 点按搜索装置</string>
+    <string name="band_row_scanning">正在搜索…</string>
+    <string name="band_disconnect">断开连接</string>
+    <string name="band_forget">忘记这台装置</string>
+    <string name="band_forgotten">已忘记，下次不会自动连接</string>
+    <string name="band_disconnected_toast">已断开连接</string>
+    <string name="band_dev_dialog">这台装置</string>
+    <string name="band_cancel">取消</string>
+    <string name="band_scan_toast">正在搜索…把装置靠近手机</string>
+
+    <!-- 搜索页 -->
+    <string name="band_scan_searching">正在搜索附近的装置…</string>
+    <string name="band_scan_none">还没发现装置？\n① 确认装置已开机（指示灯在闪）\n② 关掉其它正连着它的手机\n③ 点下面「重新搜索」</string>
+    <string name="band_scan_retry">重新搜索</string>
+    <string name="band_scan_best">信号最好</string>
+    <string name="band_scan_sig_strong">信号强</string>
+    <string name="band_scan_sig_mid">信号一般</string>
+    <string name="band_scan_sig_weak">信号弱</string>
+    <string name="band_scan_already">已连接</string>
+    <string name="band_scan_item_fmt">%1$s · 距离约 %2$.1fm</string>
 
     <!-- ===== 通用 ===== -->
     <string name="common_na">--</string>

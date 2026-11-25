@@ -121,6 +121,22 @@
                 android:textSize="10sp" />
         </LinearLayout>
 
+        <!-- ===== 主操作：一个按钮走完整个连接流程，文案跟着状态变 ===== -->
+        <TextView
+            android:id="@+id/btnConnectAction"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="@dimen/space_14"
+            android:background="@drawable/bg_pill_green_dark"
+            android:drawableStart="@drawable/ic_bluetooth"
+            android:drawablePadding="@dimen/space_6"
+            android:drawableTint="@color/on_primary"
+            android:gravity="center"
+            android:text="@string/band_cta_connect"
+            android:textColor="@color/on_primary"
+            android:textSize="@dimen/text_body"
+            android:textStyle="bold" />
+
         <!-- ===== 实时数据卡（只展示固件真正上报的字段） ===== -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -392,30 +408,79 @@
             android:orientation="vertical"
             android:padding="@dimen/space_16">
 
-            <LinearLayout
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:text="@string/band_my_devices"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/text_body"
+                android:textStyle="bold" />
 
-                <TextView
+            <!-- 添加装置：原来只有一行 11sp 的「+ 添加设备」小字，既不好点、
+                 也没说明点下去会发生什么。现在整行可点，图标 + 两行说明 + 箭头。 -->
+            <LinearLayout
+                android:id="@+id/btnAddDevice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_10"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingTop="@dimen/space_8"
+                android:paddingBottom="@dimen/space_8">
+
+                <FrameLayout
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/bg_circle_soft_green">
+
+                    <ImageView
+                        android:layout_width="17dp"
+                        android:layout_height="17dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@string/band_add"
+                        android:src="@drawable/ic_plus"
+                        app:tint="@color/primary" />
+                </FrameLayout>
+
+                <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_12"
                     android:layout_weight="1"
-                    android:text="@string/band_my_devices"
-                    android:textColor="@color/text_primary"
-                    android:textSize="@dimen/text_body"
-                    android:textStyle="bold" />
+                    android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/btnAddDevice"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/band_add"
-                    android:textColor="@color/primary"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/band_add"
+                        android:textColor="@color/primary"
+                        android:textSize="@dimen/text_body_sm"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/band_add_sub"
+                        android:textColor="@color/text_tertiary"
+                        android:textSize="@dimen/text_micro" />
+                </LinearLayout>
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_chevron_right"
+                    app:tint="@color/text_tertiary" />
             </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="@dimen/space_4"
+                android:background="@color/divider" />
 
             <!-- 设备 1 -->
             <LinearLayout
