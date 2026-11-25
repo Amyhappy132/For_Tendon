@@ -15,12 +15,12 @@
 //   [0]       = 0xAA                  同步头
 //   [1..16]   = q0  : 4 × float32 LE  -> 近端(参考)传感器姿态四元数 (x,y,z,w)
 //   [17..32]  = q1  : 4 × float32 LE  -> 远端(关节)传感器姿态四元数 (x,y,z,w)
-//   [33..48]  = qJoint: 4 × float32 LE -> 关节相对姿态(已扣中立姿态) = qRel·conj(qCal)
-//               渲染端直接用它作铰链弯角，与 jointDeg 完全一致（不再裹安装偏角）
-//   [49..52]  = jointDeg: float32 LE  -> 关节角(度) = qJoint 的主旋转角
+//   [33..48]  = qJoint: 4 × float32 LE -> 纯铰链旋转（只含屈伸，已扣中立姿态）
+//               渲染端直接拿它当铰链角，与 jointDeg 符号/大小完全一致
+//   [49..52]  = jointDeg: float32 LE  -> 带符号屈伸角(度)，屈曲为正、背伸为负
 //   [53..54]  = frame counter (uint16 LE, 每帧 +1)
-//   [55..58]  = roll 姿态相对欧拉角
-//   [59..62]  = pitch 姿态相对欧拉角
+//   [55..58]  = roll  float32 LE      -> 前臂侧偏(度)，相对中立姿态
+//   [59..62]  = pitch float32 LE      -> 前臂俯仰(度)，相对中立姿态
 //   [63]      = CRC8 = 第 1~54 字节之和 mod 256（不含头）
 //   总长度 = 64 字节（MTU=64 可整帧发送）
 //
@@ -69,6 +69,21 @@ static const int   STATIC_NEEDED = 20;       // 连续 ~0.4s 才算静止
 static const float ACC_TILT      = 1.2f;     // 倾角修正窗口
 static const float BETA_TILT     = 0.015f;   // 互补倾角修正强度
 static const float GYRO_DEADBAND = 0.005f;   // 陀螺死区（抹零）
+
+// ============================================================
+// 关节角提取参数（v0.1.1 新增）
+// ------------------------------------------------------------
+// 关节角必须只取"绕铰链轴"的分量。原因：
+//   纯惯性没有磁力计，yaw 不可观测，两个传感器各自的 yaw 漂移
+//   不是共模的，会残留在相对姿态里。若用四元数模长(整条旋转角)
+//   当关节角，板子明明水平不动，角度也会自己一路往上爬。
+//
+// FLEX_AXIS：屈伸轴，取近端传感器(0x68)的机体系。
+//   0 = X，1 = Y，2 = Z。传感器平放、板子长边沿手臂时一般是 X。
+// FLEX_SIGN：屈曲方向。装好后若"手腕下弯读成负数"，改成 -1.0f。
+// ============================================================
+static const int   FLEX_AXIS = 0;
+static const float FLEX_SIGN = 1.0f;
 
 
 // ============================================================
@@ -128,6 +143,8 @@ static float qCal[4]  = {0, 0, 0, 1};   // 中立姿态下的 qRel（关节角=0
 static bool  calibrated    = false;
 static bool  calibrateReq  = false;     // 手机写入 0x01 触发
 static int   bootStillCnt  = 0;         // 开机静止计数（用于自动校准）
+static float calRoll       = 0.0f;      // 中立姿态下近端传感器的 roll
+static float calPitch      = 0.0f;      // 中立姿态下近端传感器的 pitch
 
 // ============================================================
 // 全局对象
@@ -138,6 +155,11 @@ static uint32_t lastTick = 0;
 static uint32_t lastUs = 0;
 static uint32_t lastDbg = 0;
 static uint16_t frameCount = 0;   // monotonically increasing, wraps at 65536
+static uint32_t diagFrames = 0;   // 诊断用：这一秒发出的帧数
+static uint32_t diagI2cFail = 0;  // 诊断用：这一秒 I2C 读失败次数
+static uint32_t diagNotifyFail = 0;  // 诊断用：这一秒 notify 返回 false 的次数
+static uint16_t connInterval = 0;    // 诊断用：协商到的连接间隔 (1.25ms)
+static uint16_t connMtu = 0;         // 诊断用：协商到的 MTU
 
 // ============================================================
 // BLE 回调
@@ -145,11 +167,21 @@ static uint16_t frameCount = 0;   // monotonically increasing, wraps at 65536
 class MyServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
         Serial.printf("设备已连接: %s\n", connInfo.getAddress().toString().c_str());
+        connMtu = connInfo.getMTU();
+        connInterval = connInfo.getConnInterval();
+        Serial.printf("[CONN] MTU=%u  interval=%u(%.1fms)\n",
+                      connMtu, connInterval, connInterval * 1.25f);
         pServer->updateConnParams(connInfo.getConnHandle(), 12, 16, 0, 200);
     }
     void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) override {
         Serial.println("设备已断开，重新开始广播...");
         NimBLEDevice::startAdvertising();
+    }
+    // 手机发起 ATT MTU 交换后真正生效的值在这里，onConnect 里读到的还是 23
+    void onMTUChange(uint16_t MTU, NimBLEConnInfo& connInfo) override {
+        connMtu = MTU;
+        connInterval = connInfo.getConnInterval();
+        Serial.printf("[CONN] MTU=%u  interval=%.1fms\n", MTU, connInterval * 1.25f);
     }
 };
 
@@ -177,6 +209,13 @@ class instrumentCallbacks : public NimBLECharacteristicCallbacks {
 // 小工具
 // ============================================================
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+/** 角度卷绕到 (-180, 180] */
+static float wrapDeg180(float d) {
+    while (d > 180.0f) d -= 360.0f;
+    while (d <= -180.0f) d += 360.0f;
+    return d;
+}
 
 /** v' = q * v * q^-1（四元数旋转向量） */
 static void rotByQuat(float qx, float qy, float qz, float qw,
@@ -210,6 +249,88 @@ static float quatAngleDeg(const float q[4]) {
     float w = fabsf(q[3]);
     if (w > 1.0f) w = 1.0f;
     return 2.0f * acosf(w) * 180.0f / 3.14159265358979f;
+}
+
+/**
+ * 取 q 在指定轴上的旋转分量（度，带符号）。
+ *
+ * 与 quatAngleDeg 的区别：quatAngleDeg 是整条旋转的模长，会把 yaw 漂移
+ * 一起算进去；这里只读旋转矩阵里与该轴相关的那两项，等价于把旋转投影到
+ * 铰链轴上，因此 yaw 漂移再大也不影响屈伸角。
+ *
+ * 推导（axis=X）：绕 X 转 θ 时 R[2][1]=sinθ、R[1][2]=-sinθ、R[1][1]+R[2][2]=2cosθ
+ *   θ = atan2(R[2][1]-R[1][2], R[1][1]+R[2][2])
+ */
+static float hingeAngleDeg(const float q[4], int axis) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float r00 = 1.0f - 2.0f * (y * y + z * z);
+    const float r01 = 2.0f * (x * y - w * z);
+    const float r02 = 2.0f * (x * z + w * y);
+    const float r10 = 2.0f * (x * y + w * z);
+    const float r11 = 1.0f - 2.0f * (x * x + z * z);
+    const float r12 = 2.0f * (y * z - w * x);
+    const float r20 = 2.0f * (x * z - w * y);
+    const float r21 = 2.0f * (y * z + w * x);
+    const float r22 = 1.0f - 2.0f * (x * x + y * y);
+
+    float s, c;
+    switch (axis) {
+        case 1:  s = r02 - r20; c = r00 + r22; break;   // Y
+        case 2:  s = r10 - r01; c = r00 + r11; break;   // Z
+        default: s = r21 - r12; c = r11 + r22; break;   // X
+    }
+    if (fabsf(s) < 1e-9f && fabsf(c) < 1e-9f) return 0.0f;
+    return atan2f(s, c) * RAD_TO_DEG_F;
+}
+
+/** 由轴角构造四元数（度），xyzw */
+static void quatFromAxis(float ax, float ay, float az, float deg, float out[4]) {
+    const float half = deg * DEG_TO_RAD_F * 0.5f;
+    const float s = sinf(half);
+    out[0] = ax * s;
+    out[1] = ay * s;
+    out[2] = az * s;
+    out[3] = cosf(half);
+}
+
+/** 由 ZYX 欧拉角（度）构造四元数，xyzw */
+static void quatFromEuler(float rollDeg, float pitchDeg, float yawDeg, float out[4]) {
+    const float cr = cosf(rollDeg  * DEG_TO_RAD_F * 0.5f);
+    const float sr = sinf(rollDeg  * DEG_TO_RAD_F * 0.5f);
+    const float cp = cosf(pitchDeg * DEG_TO_RAD_F * 0.5f);
+    const float sp = sinf(pitchDeg * DEG_TO_RAD_F * 0.5f);
+    const float cy = cosf(yawDeg   * DEG_TO_RAD_F * 0.5f);
+    const float sy = sinf(yawDeg   * DEG_TO_RAD_F * 0.5f);
+    out[0] = sr * cp * cy - cr * sp * sy;
+    out[1] = cr * sp * cy + sr * cp * sy;
+    out[2] = cr * cp * sy - sr * sp * cy;
+    out[3] = cr * cp * cy + sr * sp * sy;
+}
+
+/**
+ * 用加速度计直接对齐初始姿态（yaw 取 0）。
+ *
+ * 为什么必须这么做：滤波器若从 identity 起步，靠 BETA_TILT=0.015 一点点往真值爬，
+ * 时间常数约 1.3s，而开机自动校准在 1s 时就执行了 —— 校准瞬间记下的是"还没收敛的
+ * 相对姿态"，之后即使收敛了，jointDeg 也会留下一个几度到十几度的固定偏置。
+ *
+ * 推导（body->world，ZYX，yaw=0）：a_body = (-g sin p, g sin r cos p, g cos r cos p)
+ *   roll  = atan2(ay, az)
+ *   pitch = asin(-ax / |a|)
+ */
+static bool resetFromAccel(Imu& s, float ax, float ay, float az) {
+    const float amag = sqrtf(ax * ax + ay * ay + az * az);
+    if (!(amag > 0.5f * G && amag < 1.5f * G)) return false;   // 明显在动，先不对齐
+    const float roll  = atan2f(ay, az) * RAD_TO_DEG_F;
+    float sinp = -ax / amag;
+    sinp = clampf(sinp, -1.0f, 1.0f);
+    const float pitch = asinf(sinp) * RAD_TO_DEG_F;
+    float q[4];
+    quatFromEuler(roll, pitch, 0.0f, q);
+    s.qx = q[0]; s.qy = q[1]; s.qz = q[2]; s.qw = q[3];
+    s.roll = roll;
+    s.pitch = pitch;
+    return true;
 }
 
 // ============================================================
@@ -251,6 +372,8 @@ static void imuStep(Imu& s, float dt, float ax, float ay, float az, float gx, fl
         s.fgx = gx; s.fgy = gy; s.fgz = gz;
         s.fax = ax; s.fay = ay; s.faz = az;
         s.bgx = gx; s.bgy = gy; s.bgz = gz;
+        // 第一帧就用重力对齐，避免从 identity 慢慢爬（那会让开机校准记错零位）
+        resetFromAccel(s, ax, ay, az);
         s.initialized = true;
         return;
     }
@@ -300,9 +423,14 @@ static void imuStep(Imu& s, float dt, float ax, float ay, float az, float gx, fl
         float prx, pry, prz;
         rotByQuat(s.qx, s.qy, s.qz, -s.qw, 0.0f, 0.0f, -1.0f, prx, pry, prz); // 预测重力方向
         float tx = -mx, ty = -my, tz = -mz;                          // 实测重力方向
-        float crx = pry * tz - prz * ty;
-        float cry = prz * tx - prx * tz;
-        float crz = prx * ty - pry * tx;
+        // 修正轴 = t × pr（实测重力 → 预测重力）
+        // 关键：q 是 body->world，右乘 dq 时重力向量是按 dq^-1 转的，
+        // 所以轴必须取 t×pr 才能把预测值推向实测值。若取 pr×t，
+        // 修正方向整个反过来，误差会指数发散（40° 会被推到 -99°）。
+        // 复现：python tools/fusion_sim.py 的 A/B 两组。
+        float crx = ty * prz - tz * pry;
+        float cry = tz * prx - tx * prz;
+        float crz = tx * pry - ty * prx;
         float clen = sqrtf(crx * crx + cry * cry + crz * crz);
         if (clen > 1e-6f) {
         float dot = clampf(prx*tx + pry*ty + prz*tz, -1.0f, 1.0f);
@@ -314,7 +442,7 @@ static void imuStep(Imu& s, float dt, float ax, float ay, float az, float gx, fl
 
         float sh = sinf(ang * 0.5f) / clen;
 
-        // 轴取 pr × t，机体系
+        // 轴取 t × pr，机体系
         float dqx = crx * sh;
         float dqy = cry * sh;
         float dqz = crz * sh;
@@ -353,10 +481,13 @@ static void imuStep(Imu& s, float dt, float ax, float ay, float az, float gx, fl
 }
 
 // ============================================================
-// 构造帧并发送（56 字节）
+// 构造帧并发送（64 字节）
+//   qJoint / jointDeg —— 纯铰链屈伸（已扣中立姿态）
+//   roll / pitch      —— 近端传感器姿态相对中立姿态的偏差（度）
 // ============================================================
-void sendFrame(const float qJoint[4], float jointDeg) {
+void sendFrame(const float qJoint[4], float jointDeg, float roll, float pitch) {
     uint8_t frame[FRAME_LEN];
+    memset(frame, 0, sizeof(frame));   // 未写到的字节必须是 0，不能留栈上垃圾
     frame[0] = FRAME_HEADER;
 
     memcpy(&frame[1],  &s0.qx, 4);
@@ -376,7 +507,12 @@ void sendFrame(const float qJoint[4], float jointDeg) {
     memcpy(&frame[41], &qJoint[2], 4);
     memcpy(&frame[45], &qJoint[3], 4);
 
-    memcpy(&frame[49], &jointDeg, 4);    // [55..58] = roll: 姿态相对欧拉角 (相对姿态的 roll)\n    memcpy(&frame[55], &s0.roll, 4);\n\n    // [59..62] = pitch: 姿态相对欧拉角 (相对姿态的 pitch)\n    memcpy(&frame[59], &s0.pitch, 4);
+    memcpy(&frame[49], &jointDeg, 4);
+
+    // [55..58] = roll：前臂侧偏（度）
+    memcpy(&frame[55], &roll, 4);
+    // [59..62] = pitch：前臂俯仰（度）
+    memcpy(&frame[59], &pitch, 4);
 
     uint16_t fc = frameCount++;
     frame[53] = (uint8_t)(fc & 0xFF);
@@ -391,7 +527,7 @@ void sendFrame(const float qJoint[4], float jointDeg) {
     frame[63] = crc;
 
     pCharacteristic->setValue(frame, FRAME_LEN);
-    pCharacteristic->notify();
+    if (!pCharacteristic->notify()) diagNotifyFail++;
 }
 
 
@@ -442,8 +578,21 @@ void initBle() {
 // ============================================================
 void initMpu() {
     Wire.begin(8, 9);    // SDA=8, SCL=9（ESP32-C3）
+    Wire.setClock(400000);
 
+    // 先报一遍 WHO_AM_I：远端那块 AD0 没接 3V3 时只会看到 0x68，接线问题一眼可见
     uint8_t addrs[2] = { MPU0_ADDR, MPU1_ADDR };
+    for (uint8_t addr : addrs) {
+        uint8_t who = 0;
+        Wire.beginTransmission(addr);
+        Wire.write(0x75);
+        if (Wire.endTransmission(false) == 0 && Wire.requestFrom((int)addr, 1) == 1) {
+            who = (uint8_t)Wire.read();
+        }
+        Serial.printf("[MPU] addr=0x%02X WHO_AM_I=0x%02X %s\n",
+                      addr, who, (who == 0x68 || who == 0x70 || who == 0x98) ? "OK" : "未识别");
+    }
+
     for (uint8_t addr : addrs) {
         // 唤醒（清除 SLEEP 位）
         Wire.beginTransmission(addr);
@@ -456,6 +605,14 @@ void initMpu() {
         // 陀螺仪量程 ±250°/s
         Wire.beginTransmission(addr);
         Wire.write(0x1B); Wire.write(0x00);
+        Wire.endTransmission();
+        // 数字低通 44Hz(加速度)/42Hz(陀螺)：原来默认 260Hz，手抖噪声直接灌进姿态
+        Wire.beginTransmission(addr);
+        Wire.write(0x1A); Wire.write(0x03);
+        Wire.endTransmission();
+        // 采样率 1kHz/(1+9)=100Hz
+        Wire.beginTransmission(addr);
+        Wire.write(0x19); Wire.write(0x09);
         Wire.endTransmission();
     }
     delay(100);
@@ -493,66 +650,104 @@ void setup() {
 
 void loop() {
     uint32_t now = millis();
-    if (now - lastTick >= TICK_INTERVAL_MS) {
-        lastTick = now;
+    if (now - lastTick < TICK_INTERVAL_MS) {
+        smart_virbate(now);
+        delay(1);          // 让出 CPU 1ms
+        return;
+    }
+    lastTick = now;
 
-        // dt 用 micros() 实测 —— 精准、无 BLE 抖动
-        uint32_t us = micros();
-        float dt = (us - lastUs) * 1e-6f;
-        lastUs = us;
-        if (!(dt > 0.001f && dt < 0.05f)) dt = 0.02f;
+    // dt 用 micros() 实测 —— 精准、无 BLE 抖动
+    uint32_t us = micros();
+    float dt = (us - lastUs) * 1e-6f;
+    lastUs = us;
+    if (!(dt > 0.001f && dt < 0.05f)) dt = 0.02f;
 
-        float a[2][3], g[2][3];
-        bool ok0 = readImu(MPU0_ADDR, a[0][0], a[0][1], a[0][2], g[0][0], g[0][1], g[0][2]);
-        bool ok1 = readImu(MPU1_ADDR, a[1][0], a[1][1], a[1][2], g[1][0], g[1][1], g[1][2]);
-        if (!ok0 || !ok1) return;   // 任一读取失败则跳过本帧
+    float a[2][3] = {}, g[2][3] = {};
+    const bool ok0 = readImu(MPU0_ADDR, a[0][0], a[0][1], a[0][2], g[0][0], g[0][1], g[0][2]);
+    const bool ok1 = readImu(MPU1_ADDR, a[1][0], a[1][1], a[1][2], g[1][0], g[1][1], g[1][2]);
 
+    float jointDeg = 0.0f, rollOut = 0.0f, pitchOut = 0.0f, totalDeg = 0.0f;
+    float ax3 = 0.0f, ay3 = 0.0f, az3 = 0.0f;   // 三个轴的投影，仅诊断用
+
+    if (!ok0 || !ok1) {
+        diagI2cFail++;
+    } else {
         imuStep(s0, dt, a[0][0], a[0][1], a[0][2], g[0][0], g[0][1], g[0][2]);
         imuStep(s1, dt, a[1][0], a[1][1], a[1][2], g[1][0], g[1][1], g[1][2]);
 
-        if (!s0.initialized || !s1.initialized) return;
+        if (s0.initialized && s1.initialized) {
+            // 相对姿态 qRel = q1 · conj(q0)
+            float q0arr[4] = { s0.qx, s0.qy, s0.qz, s0.qw };
+            float q0c[4]; quatConj(q0arr, q0c);
+            float q1arr[4] = { s1.qx, s1.qy, s1.qz, s1.qw };
+            quatMul(q1arr, q0c, qRel);
 
-        // 相对姿态 qRel = q1 · conj(q0)
-        float q0arr[4] = { s0.qx, s0.qy, s0.qz, s0.qw };
-        float q0c[4]; quatConj(q0arr, q0c); //四元数求共轭
-        float q1arr[4] = { s1.qx, s1.qy, s1.qz, s1.qw };
-        quatMul(q1arr, q0c, qRel);
-
-        // 校准：手动请求，或开机两端都静止 ~1s 自动校准到中立姿态
-        bool bothStatic = s0.staticCount > STATIC_NEEDED && s1.staticCount > STATIC_NEEDED;
-        if (calibrateReq) {
-            memcpy(qCal, qRel, sizeof(qRel));
-            calibrated = true;
-            calibrateReq = false;
-            Serial.println("已重校准：当前姿态 = 关节零位");
-        } else if (!calibrated && bothStatic) {
-            bootStillCnt++;
-            if (bootStillCnt > 50) {   // ~1s
+            // 校准：手机写 0x01 立即校准；否则开机两端都静止 ~1s 自动校准
+            bool bothStatic = s0.staticCount > STATIC_NEEDED && s1.staticCount > STATIC_NEEDED;
+            if (calibrateReq) {
                 memcpy(qCal, qRel, sizeof(qRel));
-                bootStillCnt = 0;
+                calRoll = s0.roll; calPitch = s0.pitch;
                 calibrated = true;
-                Serial.println("开机自动校准：当前姿态 = 关节零位");
+                calibrateReq = false;
+                Serial.println("[CAL] 已重校准：当前姿态 = 关节零位");
+            } else if (!calibrated && bothStatic) {
+                bootStillCnt++;
+                if (bootStillCnt > 75) {   // ~1.5s
+                    memcpy(qCal, qRel, sizeof(qRel));
+                    calRoll = s0.roll; calPitch = s0.pitch;
+                    bootStillCnt = 0;
+                    calibrated = true;
+                    Serial.println("[CAL] 开机自动校准：当前姿态 = 关节零位");
+                }
+            } else if (bothStatic) {
+                bootStillCnt = 0;
             }
-        } else if (bothStatic) {
-            bootStillCnt = 0;
+
+            // 相对姿态（已扣中立姿态）
+            float qCalC[4]; quatConj(qCal, qCalC);
+            float qJointRaw[4]; quatMul(qRel, qCalC, qJointRaw);
+
+            // 关节角只取绕铰链轴的分量；整条旋转模长会把 yaw 漂移算进去
+            jointDeg = FLEX_SIGN * hingeAngleDeg(qJointRaw, FLEX_AXIS);
+            totalDeg = quatAngleDeg(qJointRaw);       // 仅用于诊断
+            ax3 = hingeAngleDeg(qJointRaw, 0);
+            ay3 = hingeAngleDeg(qJointRaw, 1);
+            az3 = hingeAngleDeg(qJointRaw, 2);
+
+            // 只把屈伸这一层回传，避免 yaw 漂移被渲染成"扭腕"
+            float axis[3] = { 0.0f, 0.0f, 0.0f };
+            axis[FLEX_AXIS] = 1.0f;
+            float qHinge[4]; quatFromAxis(axis[0], axis[1], axis[2], jointDeg, qHinge);
+
+            // 前臂姿态 = 近端传感器相对中立姿态的偏差
+            if (calibrated) {
+                rollOut  = wrapDeg180(s0.roll  - calRoll);
+                pitchOut = wrapDeg180(s0.pitch - calPitch);
+            }
+
+            sendFrame(qHinge, jointDeg, rollOut, pitchOut);
+            diagFrames++;
         }
+    }
 
-        // 关节角 = qRel 相对 qCal 的主旋转角
-        float qCalC[4]; quatConj(qCal, qCalC);
-        float qJoint[4]; quatMul(qRel, qCalC, qJoint);  //给机器渲染
-        float jointDeg = quatAngleDeg(qJoint);  //给人看
-
-        // 回传已校准的 qJoint（方块与 HUD 用同一个量，避免"安装偏角被画进去"）
-        sendFrame(qJoint, jointDeg);
-
-        if (now - lastDbg >= 1000) {
-            lastDbg = now;
-            Serial.printf("q0=%.2f,%.2f,%.2f,%.2f  q1=%.2f,%.2f,%.2f,%.2f  joint=%.1f deg\n",
-                          s0.qx, s0.qy, s0.qz, s0.qw,
-                          s1.qx, s1.qy, s1.qz, s1.qw,
-                          jointDeg);
-            Serial.printf("pitch:%.2f",s0.pitch-s1.pitch);
-        }
+    // ---------- 1Hz 诊断输出（串口调试的唯一依据） ----------
+    if (now - lastDbg >= 1000) {
+        lastDbg = now;
+        Serial.printf("[A] joint=%+6.1f  tot=%5.1f  xyz=(%+6.1f %+6.1f %+6.1f)  rOut=%+5.1f pOut=%+5.1f  cal=%d  tx=%lu  i2c=%lu  ntf=%lu  mtu=%u  itv=%.1fms\n",
+                      jointDeg, totalDeg, ax3, ay3, az3, rollOut, pitchOut, (int)calibrated,
+                      (unsigned long)diagFrames, (unsigned long)diagI2cFail,
+                      (unsigned long)diagNotifyFail, connMtu, connInterval * 1.25f);
+        Serial.printf("[B] r0=%+6.1f p0=%+6.1f | r1=%+6.1f p1=%+6.1f | st=%d/%d\n",
+                      s0.roll, s0.pitch, s1.roll, s1.pitch,
+                      s0.staticCount, s1.staticCount);
+        Serial.printf("[C] a0=(%+5.2f %+5.2f %+5.2f) g0=(%+6.2f %+6.2f %+6.2f)\n",
+                      a[0][0], a[0][1], a[0][2], g[0][0], g[0][1], g[0][2]);
+        Serial.printf("[D] a1=(%+5.2f %+5.2f %+5.2f) g1=(%+6.2f %+6.2f %+6.2f)  fail0/1=%d/%d\n",
+                      a[1][0], a[1][1], a[1][2], g[1][0], g[1][1], g[1][2], (int)!ok0, (int)!ok1);
+        diagFrames = 0;
+        diagI2cFail = 0;
+        diagNotifyFail = 0;
     }
 
     smart_virbate(now);
