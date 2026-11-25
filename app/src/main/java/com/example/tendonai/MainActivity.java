@@ -50,6 +50,16 @@ public class MainActivity extends AppCompatActivity {
         } else {
             selectFragment(R.id.nav_home);
         }
+
+        // 首次安装自动进一次使用指导（看过就记住，之后从首页右上角进入）
+        if (savedInstanceState == null) {
+            android.content.SharedPreferences sp =
+                    getSharedPreferences("tendonai_ui", MODE_PRIVATE);
+            if (!sp.getBoolean("guide_seen", false)) {
+                sp.edit().putBoolean("guide_seen", true).apply();
+                startActivity(new android.content.Intent(this, GuideActivity.class));
+            }
+        }
     }
 
     @Override

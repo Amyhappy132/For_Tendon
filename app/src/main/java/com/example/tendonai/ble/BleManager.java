@@ -84,6 +84,9 @@ public final class BleManager {
         /** 非致命异常 / 需要用户处理的提示。 */
         void onError(String message);
 
+        /** 加热模块状态（ABCE，1Hz）。老固件没有这个特征，不会回调。 */
+        default void onHeaterStatus(BleProtocol.HeaterStatus status) { }
+
         /** 「添加设备」扫描模式下每发现一台 ESP32-C3 回调一次（不自动连接）。 */
         default void onDeviceFound(String name, String address, int rssiDbm) { }
     }
@@ -124,6 +127,10 @@ public final class BleManager {
     private BluetoothGatt gatt;
     private BluetoothGattCharacteristic dataChar;
     private BluetoothGattCharacteristic insChar;
+    /** 加热状态特征（ABCE）。老固件没有 → 为 null，界面显示"设备未上报"。 */
+    private BluetoothGattCharacteristic heaterChar;
+    private boolean heaterNotifyTried;
+    private volatile BleProtocol.HeaterStatus heaterStatus;
 
     private volatile State state = State.IDLE;
     private volatile String connectedAddress;
@@ -290,6 +297,12 @@ public final class BleManager {
     private void emitError(String msg) {
         runOnMain(() -> {
             for (Listener l : listeners) l.onError(msg);
+        });
+    }
+
+    private void emitHeaterStatus(BleProtocol.HeaterStatus s) {
+        runOnMain(() -> {
+            for (Listener l : listeners) l.onHeaterStatus(s);
         });
     }
 
@@ -540,6 +553,11 @@ public final class BleManager {
     @SuppressLint("MissingPermission")
     private void closeGatt() {
         notifyConfirmed = false;
+        heaterNotifyTried = false;
+        heaterChar = null;
+        insChar = null;
+        dataChar = null;
+        heaterStatus = null;   // 断开后不让界面继续显示上一次的温度
         stopSupervisor();
         if (gatt != null) {
             try {
@@ -684,6 +702,7 @@ public final class BleManager {
                     return;
                 }
                 notifyConfirmed = false;
+                heaterNotifyTried = false;
                 enableNotifications(g, dataChar);
                 // 这里不要再请求一次连接优先级：连着发两次参数更新会让链路在
                 // 建立初期反复重协商（日志里就是 7.5ms→15ms→15ms 连跳三次），
@@ -696,6 +715,14 @@ public final class BleManager {
         public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
             main.post(() -> {
                 if (g != gatt) return;
+                BluetoothGattCharacteristic ch = d.getCharacteristic();
+
+                // 加热状态是第二个订阅：它的 CCCD 结果不影响主体数据是否 READY。
+                if (ch != null && BleProtocol.isHeaterCharacteristic(ch.getUuid())) {
+                    Log.i(TAG, "加热状态订阅 " + (status == BluetoothGatt.GATT_SUCCESS ? "成功" : "失败 status=" + status));
+                    return;
+                }
+
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     Log.w(TAG, "CCCD 写入失败 status=" + status);
                     return;
@@ -706,6 +733,16 @@ public final class BleManager {
                     emitState(State.READY, app.getString(com.example.tendonai.R.string.ble_state_ready));
                     startRssiPolling();
                 }
+
+                // 一个 GATT 连接同一时间只能有一个描述符写操作在飞，
+                // 服务发现后连着写两个 CCCD，第二个必被拒（以前就是这样丢订阅的）。
+                // 所以等数据特征的 CCCD 确认之后，再串行订阅加热状态。
+                if (heaterChar != null && !heaterNotifyTried) {
+                    heaterNotifyTried = true;
+                    main.postDelayed(() -> {
+                        if (g == gatt) enableNotifications(g, heaterChar);
+                    }, 250L);
+                }
             });
         }
 
@@ -714,7 +751,11 @@ public final class BleManager {
         @SuppressWarnings("deprecation")
         public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
             if (g != gatt) return;
-            handleIncoming(c.getValue());
+            if (BleProtocol.isHeaterCharacteristic(c.getUuid())) {
+                handleHeaterValue(c.getValue());
+            } else {
+                handleIncoming(c.getValue());
+            }
         }
 
         // API 33+
@@ -723,7 +764,11 @@ public final class BleManager {
                                             BluetoothGattCharacteristic c,
                                             byte[] value) {
             if (g != gatt) return;
-            handleIncoming(value);
+            if (BleProtocol.isHeaterCharacteristic(c.getUuid())) {
+                handleHeaterValue(value);
+            } else {
+                handleIncoming(value);
+            }
         }
 
         @Override
@@ -741,6 +786,17 @@ public final class BleManager {
             }
         }
     };
+
+    /**
+     * 加热状态帧（14 字节）。它走独立特征，绝不能喂给姿态帧的 FrameAssembler，
+     * 否则 0xAA 对齐逻辑会把这 14 字节当成脏数据反复丢掉，还污染整帧缓存。
+     */
+    private void handleHeaterValue(byte[] raw) {
+        BleProtocol.HeaterStatus s = BleProtocol.parseHeaterStatus(raw);
+        if (s == null) return;
+        heaterStatus = s;
+        emitHeaterStatus(s);
+    }
 
     private void handleIncoming(byte[] raw) {
         if (raw == null || raw.length == 0) return;
@@ -826,6 +882,17 @@ public final class BleManager {
             for (BluetoothGattCharacteristic c : service.getCharacteristics()) {
                 if (BleProtocol.isInsCharacteristic(c.getUuid())) {
                     insChar = c;
+                    break;
+                }
+            }
+        }
+
+        // 加热状态特征：可选。老固件没有它，不能因此判定连接失败。
+        heaterChar = service.getCharacteristic(BleProtocol.HEATER_UUID);
+        if (heaterChar == null) {
+            for (BluetoothGattCharacteristic c : service.getCharacteristics()) {
+                if (BleProtocol.isHeaterCharacteristic(c.getUuid())) {
+                    heaterChar = c;
                     break;
                 }
             }
@@ -996,6 +1063,26 @@ public final class BleManager {
     /** 通用 0xBB 指令帧（自定义位掩码）。 */
     public void sendCommand(int commandBits, int vibrationMs) {
         writeTo(insChar, BleProtocol.buildCommandFrame(commandBits, vibrationMs));
+    }
+
+    /**
+     * 下发理疗设置（0xBC）：热敷开关 / 目标温度 / 脉冲时长 / 会话时长 / 间隔。
+     * 返回 false 表示当前没有可写的指令特征（未连接或固件太老）。
+     */
+    public boolean sendTherapy(int flags, int targetC, int pulseMs, int sessionSec, int intervalSec) {
+        if (insChar == null) return false;
+        writeTo(insChar, BleProtocol.therapyFrame(flags, targetC, pulseMs, sessionSec, intervalSec));
+        return true;
+    }
+
+    /** 设备是否暴露了加热状态特征（老固件为 false）。 */
+    public boolean hasHeaterChannel() {
+        return heaterChar != null;
+    }
+
+    /** 最近一次加热状态；未收到过返回 null。 */
+    public BleProtocol.HeaterStatus heaterStatus() {
+        return heaterStatus;
     }
 
     @SuppressLint("MissingPermission")

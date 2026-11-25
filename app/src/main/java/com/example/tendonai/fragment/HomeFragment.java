@@ -103,6 +103,12 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
                 ((com.example.tendonai.MainActivity) getActivity()).openBandTab();
             }
         });
+
+        // 使用指导：第一次用的人基本都会卡在"连上了没数据""热敷不热"上，
+        // 首页给一个常驻入口，比藏进设置里更容易找到。
+        view.findViewById(R.id.btnGuide).setOnClickListener(v ->
+                startActivity(new android.content.Intent(getContext(),
+                        com.example.tendonai.GuideActivity.class)));
     }
 
     @Override

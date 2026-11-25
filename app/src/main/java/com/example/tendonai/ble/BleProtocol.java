@@ -32,6 +32,23 @@ import java.util.UUID;
  *   [9..10]  = 保留（填 0）
  *   [11]     = CRC8（sum[0..10]）
  *
+ * 理疗设置帧（App -> ESP32，WRITE 到同一个 INS 特征，16 字节）
+ *   [0]      = 0xBC
+ *   [1]      = flags：bit0 热敷开 / bit1 热敷关 / bit2 开始振动会话 / bit3 停止振动
+ *   [2]      = 目标温度 °C（0 = 不修改）
+ *   [3..4]   = 脉冲时长 ms uint16 LE（0 = 不修改）
+ *   [5..6]   = 会话时长 s  uint16 LE（0 = 10 分钟）
+ *   [7..8]   = 脉冲间隔 s  uint16 LE（0 = 保持上次）
+ *   [9..14]  = 保留
+ *   [15]     = CRC8（sum[0..14]）
+ *
+ * 加热状态帧（ESP32 -> App，NOTIFY 到 ABCE 特征，14 字节，1Hz）
+ *   [0..3]   = 实测温度 float32 LE（无效/未安装时为 NaN）
+ *   [4..7]   = 目标温度 float32 LE
+ *   [8..11]  = 实际占空比 float32 LE
+ *   [12]     = 状态枚举（见 HeaterStatus.STATE_*）
+ *   [13]     = CRC8（sum[0..12]）
+ *
  * 校准（App -> ESP32，WRITE 到 DATA 特征，1 字节）
  *   value[0] == 0x01  →  固件把当前 qRel 记为关节零位
  * </pre>
@@ -60,6 +77,13 @@ public final class BleProtocol {
      */
     public static final UUID INS_UUID =
             UUID.fromString("0000ABCD-0000-1000-8000-00805F9B34FB");
+
+    /**
+     * 加热状态特征：固件声明的 16 位短 UUID "ABCE"，展开形式同 INS。
+     * 只读 + NOTIFY，1Hz 推 14 字节（温度/目标/占空比/状态）。
+     */
+    public static final UUID HEATER_UUID =
+            UUID.fromString("0000ABCE-0000-1000-8000-00805F9B34FB");
 
     /** Client Characteristic Configuration Descriptor (0x2902)，用于开启 NOTIFY。 */
     public static final UUID CCCD_UUID =
@@ -348,6 +372,149 @@ public final class BleProtocol {
     /** 便捷方法：触发一次振动提醒。 */
     public static byte[] vibrationCommand(int durationMs) {
         return buildCommandFrame(CMD_BIT_VIBRATE, durationMs);
+    }
+
+    // ============================================================
+    // 理疗设置帧（0xBC）
+    // ============================================================
+
+    public static final int  THERAPY_LEN    = 16;
+    public static final byte THERAPY_HEADER = (byte) 0xBC;
+
+    public static final int TH_HEAT_ON  = 0x01;
+    public static final int TH_HEAT_OFF = 0x02;
+    public static final int TH_SESSION  = 0x04;
+    public static final int TH_STOP     = 0x08;
+
+    /** 固件侧的硬限制，App 只在这里做一次预夹，真正的钳位在固件。 */
+    public static final int PULSE_MIN_MS = 50;
+    public static final int PULSE_MAX_MS = 5000;
+    public static final int SESSION_MAX_S = 1200;
+    public static final int INTERVAL_MIN_S = 2;
+
+    /**
+     * 构造 16 字节 0xBC 理疗帧。
+     *
+     * @param flags       TH_HEAT_ON / TH_HEAT_OFF / TH_SESSION / TH_STOP 的组合
+     * @param targetC     目标温度（°C），0 表示沿用设备当前设定
+     * @param pulseMs     每次振动脉冲长度（ms），0 表示不修改
+     * @param sessionSec  会话总时长（s），0 表示设备默认 10 分钟
+     * @param intervalSec 脉冲间隔（s），0 表示不修改
+     */
+    public static byte[] therapyFrame(int flags, int targetC,
+                                      int pulseMs, int sessionSec, int intervalSec) {
+        byte[] f = new byte[THERAPY_LEN];
+        f[0] = THERAPY_HEADER;
+        f[1] = (byte) (flags & 0xFF);
+        f[2] = (byte) (Math.max(0, Math.min(100, targetC)));
+        putU16LE(f, 3, clamp(pulseMs, 0, PULSE_MAX_MS));
+        putU16LE(f, 5, clamp(sessionSec, 0, SESSION_MAX_S));
+        putU16LE(f, 7, clamp(intervalSec, 0, 60));
+
+        int crc = 0;
+        for (int i = 0; i < 15; i++) crc = (crc + (f[i] & 0xFF)) & 0xFF;
+        f[15] = (byte) crc;
+        return f;
+    }
+
+    private static int clamp(int v, int min, int max) {
+        return v < min ? min : (v > max ? max : v);
+    }
+
+    private static void putU16LE(byte[] dst, int offset, int value) {
+        dst[offset]     = (byte) (value & 0xFF);
+        dst[offset + 1] = (byte) ((value >>> 8) & 0xFF);
+    }
+
+    // ============================================================
+    // 加热状态（0xABCE，14 字节）
+    // ============================================================
+
+    /** 与固件 Heater::State 一一对应，数值不能改。 */
+    public static final int STATE_OFF          = 0;
+    public static final int STATE_HEATING      = 1;
+    public static final int STATE_HOLDING      = 2;
+    public static final int STATE_OVERTEMP     = 3;
+    public static final int STATE_SENSOR_FAULT = 4;
+    public static final int STATE_INEFFECTIVE  = 5;
+    public static final int STATE_WATCHDOG     = 6;
+    public static final int STATE_NO_NTC       = 7;
+    public static final int STATE_BENCH        = 8;
+
+    public static final class HeaterStatus {
+        /** 实测温度；NaN 表示设备没有可信读数（NTC 未安装 / 断线）。 */
+        public final float tempC;
+        public final float targetC;
+        public final float duty;
+        public final int state;
+        public final long receivedAtMs;
+
+        HeaterStatus(float tempC, float targetC, float duty, int state) {
+            this.tempC = tempC;
+            this.targetC = targetC;
+            this.duty = duty;
+            this.state = state;
+            this.receivedAtMs = System.currentTimeMillis();
+        }
+
+        public boolean hasTemperature() {
+            return !Float.isNaN(tempC) && Float.isFinite(tempC);
+        }
+
+        /** 设备是否具备热敷能力（NTC 在位、没在故障锁死）。 */
+        public boolean heatAvailable() {
+            return state == STATE_OFF || state == STATE_HEATING || state == STATE_HOLDING;
+        }
+
+        public boolean isHeating() {
+            return state == STATE_HEATING || state == STATE_HOLDING;
+        }
+
+        /** 面向用户的中文状态文案。 */
+        public String stateText() {
+            switch (state) {
+                case STATE_OFF:          return "已关闭";
+                case STATE_HEATING:      return "正在升温";
+                case STATE_HOLDING:      return "恒温中";
+                case STATE_OVERTEMP:     return "超温保护";
+                case STATE_SENSOR_FAULT: return "温度传感器异常";
+                case STATE_INEFFECTIVE:  return "加热无效";
+                case STATE_WATCHDOG:     return "已安全切断";
+                case STATE_NO_NTC:       return "未检测到温度探头";
+                case STATE_BENCH:        return "产线测试模式";
+                default:                 return "未知状态";
+            }
+        }
+    }
+
+    /** 解析 14 字节加热状态帧；长度/CRC/数值不合法返回 null。 */
+    public static HeaterStatus parseHeaterStatus(byte[] d) {
+        if (d == null || d.length < 14) return null;
+
+        int crc = 0;
+        for (int i = 0; i < 13; i++) crc = (crc + (d[i] & 0xFF)) & 0xFF;
+        if ((d[13] & 0xFF) != crc) return null;
+
+        float t  = readFloatLE(d, 0);
+        float tg = readFloatLE(d, 4);
+        float du = readFloatLE(d, 8);
+
+        // 占空比 / 目标温度必须是有限值；温度允许 NaN（表示探头无效）
+        if (!Float.isFinite(tg) || !Float.isFinite(du)) return null;
+        if (tg < 0f || tg > 100f) return null;
+        if (du < -0.01f || du > 1.01f) return null;
+        if (Float.isInfinite(t)) return null;
+
+        int st = d[12] & 0xFF;
+        if (st > STATE_BENCH) st = STATE_OFF;
+        return new HeaterStatus(t, tg, du, st);
+    }
+
+    /** 判断特征 UUID 是否是加热状态特征。 */
+    public static boolean isHeaterCharacteristic(UUID uuid) {
+        if (uuid == null) return false;
+        if (HEATER_UUID.equals(uuid)) return true;
+        return uuid.toString().toLowerCase(Locale.ROOT).startsWith("0000abce-");
     }
 
     private static void putU32LE(byte[] dst, int offset, int value) {

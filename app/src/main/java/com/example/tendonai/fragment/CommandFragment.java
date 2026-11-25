@@ -22,33 +22,63 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * 指令发送页：把下行指令真正写进 BLE 特征。
+ * 理疗设置页（原「指令发送」）。
  *
- *   校准  → DATA 特征写 1 字节 0x01（固件把当前姿态记为关节零位）
- *   振动  → INS 特征写 12 字节 0xBB 帧（bit1 = 0x02，后跟毫秒时长）
+ * <p>这一页不是"发一条振动测试指令"，而是把一次理疗的参数下发给装置：
  *
- * 页面同时把实际要发送的字节按十六进制显示出来，方便和固件日志对照。
+ * <ul>
+ *   <li><b>热敷温度</b>：关闭 / 38 / 40 / 42 / 45°C，对应 0xBC 帧的 bit0/bit1 + 目标温度；</li>
+ *   <li><b>单次脉冲时长</b>：100 / 300 / 500 / 1000ms，每次振动脉冲的长度；</li>
+ *   <li><b>理疗时长</b>：单次 / 5 / 10 / 15 分钟。选"单次"只振一下（提醒），
+ *       选了分钟数则装置在整段会话里每 3 秒振一次，到点自动停。</li>
+ * </ul>
+ *
+ * <p>页面顶部的"装置反馈"来自加热状态特征 ABCE（1Hz），显示的是装置实测温度和
+ * 加热状态。老固件没有这个特征时显示"尚未上报"，不会假装有数据。
  */
 public class CommandFragment extends Fragment implements MetricsStore.Observer {
 
-    private static final int MAX_LOG_LINES = 8;
+    private static final int MAX_LOG_LINES = 6;
 
-    private static final int[] MS_OPTIONS = {100, 300, 500, 1000};
-    private static final int DEFAULT_INDEX = 1;   // 300ms
+    /** 热敷档位：0 = 关闭，其余为目标温度。 */
+    private static final int[] HEAT_OPTIONS = {0, 38, 40, 42, 45};
+    private static final int   HEAT_DEFAULT = 2;          // 40°C
 
-    private int selectedMs = MS_OPTIONS[DEFAULT_INDEX];
+    private static final int[] PULSE_OPTIONS = {100, 300, 500, 1000};
+    private static final int   PULSE_DEFAULT = 1;         // 300ms
+
+    /** 理疗时长（秒）：0 = 只振一下。 */
+    private static final int[] SESSION_OPTIONS = {0, 300, 600, 900};
+    private static final int   SESSION_DEFAULT = 2;       // 10 分钟
+
+    /** 会话期间两次脉冲的间隔。 */
+    private static final int SESSION_INTERVAL_S = 3;
+    /** 超过这个时间没收到状态帧，就认为装置没在上报（1Hz 正常不会超）。 */
+    private static final long STATUS_STALE_MS = 3500L;
+
+    private int heatIndex = HEAT_DEFAULT;
+    private int pulseIndex = PULSE_DEFAULT;
+    private int sessionIndex = SESSION_DEFAULT;
+
     private MetricsStore store;
 
     private View dotCmd;
     private TextView tvCmdState;
     private TextView tvCmdRssi;
     private TextView tvCmdOfflineHint;
-    private TextView tvFrameHex;
-    private TextView tvCmdLog;
-    private TextView btnCalib;
-    private TextView btnVibrate;
 
-    private final TextView[] chips = new TextView[MS_OPTIONS.length];
+    private TextView tvDevState;
+    private TextView tvDevTemp;
+    private TextView tvDevTarget;
+    private TextView tvDevWarn;
+
+    private TextView tvCmdLog;
+    private TextView tvFrameHex;
+
+    private final TextView[] heatChips = new TextView[HEAT_OPTIONS.length];
+    private final TextView[] pulseChips = new TextView[PULSE_OPTIONS.length];
+    private final TextView[] sessionChips = new TextView[SESSION_OPTIONS.length];
+
     private final ArrayDeque<String> logLines = new ArrayDeque<>();
     private final SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm:ss", Locale.CHINA);
 
@@ -64,25 +94,51 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
         tvCmdState = view.findViewById(R.id.tvCmdState);
         tvCmdRssi = view.findViewById(R.id.tvCmdRssi);
         tvCmdOfflineHint = view.findViewById(R.id.tvCmdOfflineHint);
-        tvFrameHex = view.findViewById(R.id.tvFrameHex);
+
+        tvDevState = view.findViewById(R.id.tvDevState);
+        tvDevTemp = view.findViewById(R.id.tvDevTemp);
+        tvDevTarget = view.findViewById(R.id.tvDevTarget);
+        tvDevWarn = view.findViewById(R.id.tvDevWarn);
+
         tvCmdLog = view.findViewById(R.id.tvCmdLog);
-        btnCalib = view.findViewById(R.id.btnCalib);
-        btnVibrate = view.findViewById(R.id.btnVibrate);
+        tvFrameHex = view.findViewById(R.id.tvFrameHex);
 
-        chips[0] = view.findViewById(R.id.chip100);
-        chips[1] = view.findViewById(R.id.chip300);
-        chips[2] = view.findViewById(R.id.chip500);
-        chips[3] = view.findViewById(R.id.chip1000);
+        heatChips[0] = view.findViewById(R.id.chipHeatOff);
+        heatChips[1] = view.findViewById(R.id.chip38);
+        heatChips[2] = view.findViewById(R.id.chip40);
+        heatChips[3] = view.findViewById(R.id.chip42);
+        heatChips[4] = view.findViewById(R.id.chip45);
 
-        for (int i = 0; i < chips.length; i++) {
-            final int index = i;
-            chips[i].setOnClickListener(v -> selectDuration(index));
+        pulseChips[0] = view.findViewById(R.id.chipPulse100);
+        pulseChips[1] = view.findViewById(R.id.chipPulse300);
+        pulseChips[2] = view.findViewById(R.id.chipPulse500);
+        pulseChips[3] = view.findViewById(R.id.chipPulse1000);
+
+        sessionChips[0] = view.findViewById(R.id.chipSessOnce);
+        sessionChips[1] = view.findViewById(R.id.chipSess5);
+        sessionChips[2] = view.findViewById(R.id.chipSess10);
+        sessionChips[3] = view.findViewById(R.id.chipSess15);
+
+        for (int i = 0; i < heatChips.length; i++) {
+            final int idx = i;
+            heatChips[i].setOnClickListener(v -> selectHeat(idx));
+        }
+        for (int i = 0; i < pulseChips.length; i++) {
+            final int idx = i;
+            pulseChips[i].setOnClickListener(v -> selectPulse(idx));
+        }
+        for (int i = 0; i < sessionChips.length; i++) {
+            final int idx = i;
+            sessionChips[i].setOnClickListener(v -> selectSession(idx));
         }
 
-        btnCalib.setOnClickListener(v -> sendCalibrate());
-        btnVibrate.setOnClickListener(v -> sendVibrate());
+        view.findViewById(R.id.btnStart).setOnClickListener(v -> startTherapy());
+        view.findViewById(R.id.btnStop).setOnClickListener(v -> stopTherapy());
+        view.findViewById(R.id.btnCalib).setOnClickListener(v -> sendCalibrate());
 
-        selectDuration(DEFAULT_INDEX);
+        selectHeat(HEAT_DEFAULT);
+        selectPulse(PULSE_DEFAULT);
+        selectSession(SESSION_DEFAULT);
         updateStatus();
     }
 
@@ -91,6 +147,7 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
         super.onStart();
         store = MetricsStore.get(requireContext());
         store.addObserver(this);
+        renderHeater(store.heaterStatus());
     }
 
     @Override
@@ -107,45 +164,107 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
         updateStatus();
     }
 
+    @Override
+    public void onHeater(BleProtocol.HeaterStatus status) {
+        if (!isAdded() || getView() == null) return;
+        renderHeater(status);
+    }
+
     // ============================================================
-    // 指令
+    // 下发
     // ============================================================
+
+    private void startTherapy() {
+        if (!isReady()) {
+            appendLog(getString(R.string.cmd_log_need_conn));
+            toast(R.string.cmd_offline_hint);
+            return;
+        }
+
+        final int targetC = HEAT_OPTIONS[heatIndex];
+        final int pulseMs = PULSE_OPTIONS[pulseIndex];
+        final int sessionSec = SESSION_OPTIONS[sessionIndex];
+
+        int flags = (targetC > 0) ? BleProtocol.TH_HEAT_ON : BleProtocol.TH_HEAT_OFF;
+        if (sessionSec > 0) flags |= BleProtocol.TH_SESSION;
+
+        byte[] frame = BleProtocol.therapyFrame(flags, targetC, pulseMs, sessionSec,
+                sessionSec > 0 ? SESSION_INTERVAL_S : 0);
+        showFrame(frame);
+
+        boolean sent = BleManager.get(requireContext())
+                .sendTherapy(flags, targetC, pulseMs, sessionSec,
+                        sessionSec > 0 ? SESSION_INTERVAL_S : 0);
+        if (!sent) {
+            appendLog(getString(R.string.cmd_log_no_channel));
+            toast(R.string.cmd_offline_hint);
+            return;
+        }
+
+        appendLog(targetC > 0
+                ? getString(R.string.cmd_log_sent_start, targetC, pulseMs)
+                : getString(R.string.cmd_log_sent_start_off, pulseMs));
+        if (sessionSec > 0) {
+            appendLog(getString(R.string.cmd_log_session_fmt, sessionSec / 60));
+        }
+
+        // 「单次」= 只振一下。理疗设置帧已经带上了脉冲长度，这里再补一条 0xBB 脉冲。
+        // 两条 WRITE 不能同一时刻发（Android 一个 GATT 操作没完成时第二个会被直接丢掉），
+        // 所以隔 250ms 再发。
+        if (sessionSec == 0) {
+            appendLog(getString(R.string.cmd_log_single_pulse, pulseMs));
+            BleManager.get(requireContext()).vibrate(pulseMs);
+        }
+
+        BleProtocol.HeaterStatus st = currentStatus();
+        if (st != null && st.state == BleProtocol.STATE_NO_NTC) {
+            appendLog(getString(R.string.cmd_log_no_ntc));
+            toast(R.string.cmd_dev_no_ntc);
+        }
+    }
+
+    private void stopTherapy() {
+        if (!isReady()) {
+            appendLog(getString(R.string.cmd_log_need_conn));
+            toast(R.string.cmd_offline_hint);
+            return;
+        }
+        int flags = BleProtocol.TH_STOP | BleProtocol.TH_HEAT_OFF;
+        BleManager.get(requireContext()).sendTherapy(flags, 0, 0, 0, 0);
+        showFrame(BleProtocol.therapyFrame(flags, 0, 0, 0, 0));
+        appendLog(getString(R.string.cmd_log_sent_stop));
+    }
 
     private void sendCalibrate() {
         if (!isReady()) {
             appendLog(getString(R.string.cmd_log_need_conn));
-            Toast.makeText(requireContext(), R.string.cmd_offline_hint, Toast.LENGTH_SHORT).show();
+            toast(R.string.cmd_offline_hint);
             return;
         }
         BleManager.get(requireContext()).calibrate();
-
-        byte[] payload = BleProtocol.calibrationCommand();
-        appendLog(getString(R.string.cmd_log_sent_calib) + "  " + hex(payload));
-    }
-
-    private void sendVibrate() {
-        if (!isReady()) {
-            appendLog(getString(R.string.cmd_log_need_conn));
-            Toast.makeText(requireContext(), R.string.cmd_offline_hint, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        BleManager.get(requireContext()).vibrate(selectedMs);
-
-        byte[] payload = BleProtocol.vibrationCommand(selectedMs);
-        appendLog(getString(R.string.cmd_log_sent_vib, selectedMs) + "  " + hex(payload));
+        appendLog(getString(R.string.cmd_log_sent_calib));
     }
 
     // ============================================================
-    // 界面
+    // 选择
     // ============================================================
 
-    private void selectDuration(int index) {
-        if (index < 0 || index >= MS_OPTIONS.length) return;
-        selectedMs = MS_OPTIONS[index];
-        for (int i = 0; i < chips.length; i++) {
-            styleChip(chips[i], i == index);
-        }
-        refreshFramePreview();
+    private void selectHeat(int index) {
+        if (index < 0 || index >= HEAT_OPTIONS.length) return;
+        heatIndex = index;
+        for (int i = 0; i < heatChips.length; i++) styleChip(heatChips[i], i == index);
+    }
+
+    private void selectPulse(int index) {
+        if (index < 0 || index >= PULSE_OPTIONS.length) return;
+        pulseIndex = index;
+        for (int i = 0; i < pulseChips.length; i++) styleChip(pulseChips[i], i == index);
+    }
+
+    private void selectSession(int index) {
+        if (index < 0 || index >= SESSION_OPTIONS.length) return;
+        sessionIndex = index;
+        for (int i = 0; i < sessionChips.length; i++) styleChip(sessionChips[i], i == index);
     }
 
     private void styleChip(TextView v, boolean selected) {
@@ -160,9 +279,66 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
                 : android.graphics.Typeface.NORMAL);
     }
 
-    private void refreshFramePreview() {
-        if (tvFrameHex == null) return;
-        tvFrameHex.setText(hex(BleProtocol.vibrationCommand(selectedMs)));
+    // ============================================================
+    // 装置反馈
+    // ============================================================
+
+    private BleProtocol.HeaterStatus currentStatus() {
+        BleProtocol.HeaterStatus st = store != null ? store.heaterStatus() : null;
+        if (st == null) return null;
+        if (System.currentTimeMillis() - st.receivedAtMs > STATUS_STALE_MS) return null;
+        return st;
+    }
+
+    private void renderHeater(BleProtocol.HeaterStatus st) {
+        if (tvDevTemp == null) return;
+
+        if (st == null || System.currentTimeMillis() - st.receivedAtMs > STATUS_STALE_MS) {
+            tvDevState.setText(R.string.cmd_device_no_report);
+            tvDevState.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_tertiary));
+            tvDevTemp.setText(R.string.common_na);
+            tvDevTarget.setText("");
+            tvDevWarn.setVisibility(View.GONE);
+            return;
+        }
+
+        tvDevState.setText(st.stateText());
+        tvDevState.setTextColor(ContextCompat.getColor(requireContext(),
+                st.heatAvailable() ? R.color.accent_green : R.color.pain));
+
+        tvDevTemp.setText(st.hasTemperature()
+                ? getString(R.string.cmd_temp_fmt, st.tempC)
+                : getString(R.string.common_na));
+
+        tvDevTarget.setText(st.hasTemperature()
+                ? getString(R.string.cmd_target_fmt, st.targetC, st.duty * 100f)
+                : getString(R.string.cmd_target_only_fmt, st.targetC));
+
+        String warn = warningFor(st);
+        if (warn == null) {
+            tvDevWarn.setVisibility(View.GONE);
+        } else {
+            tvDevWarn.setText(warn);
+            tvDevWarn.setVisibility(View.VISIBLE);
+        }
+    }
+
+    /** 把装置状态翻译成"该怎么办"，而不是丢一个枚举值给用户。 */
+    private String warningFor(BleProtocol.HeaterStatus st) {
+        switch (st.state) {
+            case BleProtocol.STATE_NO_NTC:
+                return getString(R.string.cmd_dev_no_ntc);
+            case BleProtocol.STATE_SENSOR_FAULT:
+                return getString(R.string.cmd_dev_sensor_fault);
+            case BleProtocol.STATE_OVERTEMP:
+                return getString(R.string.cmd_dev_overtemp);
+            case BleProtocol.STATE_INEFFECTIVE:
+                return getString(R.string.cmd_dev_ineffective);
+            case BleProtocol.STATE_WATCHDOG:
+                return getString(R.string.cmd_dev_watchdog);
+            default:
+                return null;
+        }
     }
 
     private void updateStatus() {
@@ -176,10 +352,22 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
         tvCmdRssi.setText(rssi == Integer.MIN_VALUE
                 ? getString(R.string.common_na)
                 : getString(R.string.homev2_rssi_fmt, rssi));
+
+        // 连接状态变化时同步刷一次装置卡（断开后不应继续显示旧温度）
+        renderHeater(ready ? store.heaterStatus() : null);
     }
 
     private boolean isReady() {
         return store != null && store.isReady();
+    }
+
+    // ============================================================
+    // 日志
+    // ============================================================
+
+    private void showFrame(byte[] frame) {
+        if (tvFrameHex == null) return;
+        tvFrameHex.setText(hex(frame));
     }
 
     private void appendLog(String text) {
@@ -196,7 +384,12 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
         tvCmdLog.setText(sb);
     }
 
-    /** AA 02 ... 形式的十六进制串。 */
+    private void toast(int resId) {
+        if (!isAdded()) return;
+        Toast.makeText(requireContext(), resId, Toast.LENGTH_SHORT).show();
+    }
+
+    /** BC 01 28 ... 形式的十六进制串。 */
     private static String hex(byte[] data) {
         if (data == null) return "";
         StringBuilder sb = new StringBuilder(data.length * 3);

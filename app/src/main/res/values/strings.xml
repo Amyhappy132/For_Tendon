@@ -276,7 +276,7 @@
     <string name="common_unit_min">分</string>
 
     <!-- ===== 导航（新）===== -->
-    <string name="nav_command">指令发送</string>
+    <string name="nav_command">理疗</string>
 
     <!-- ===== 首页（全部由 jointDeg 计算）===== -->
     <string name="homev2_subtitle">所有数值均由装置回传的关节姿态帧实时计算，连接前不显示任何预设值。</string>
@@ -345,22 +345,100 @@
     <string name="datav2_dist">角度分布</string>
     <string name="datav2_note">负荷指数 = 0.65 × 屈曲暴露占比 + 0.35 × 平均幅值 / 60°。片段断连不计入采样时长。</string>
 
-    <!-- ===== 指令发送页 ===== -->
-    <string name="cmd_sub">下发 0xBB 指令帧控制装置</string>
+    <!-- ===== 理疗设置页（原指令发送） ===== -->
+    <string name="cmd_page_title">热敷与震动</string>
+    <string name="cmd_sub">设置温度与振动节奏，一键下发到装置</string>
     <string name="cmd_status_online">装置在线</string>
     <string name="cmd_status_offline">未连接装置</string>
     <string name="cmd_offline_hint">请先到「手环连接」页完成配对</string>
+
+    <string name="cmd_device_title">装置反馈</string>
+    <string name="cmd_device_no_report">尚未上报</string>
+    <string name="cmd_temp_fmt">%1$.1f°C</string>
+    <string name="cmd_target_fmt">目标 %1$.0f°C · 输出 %2$.0f%%</string>
+    <string name="cmd_target_only_fmt">目标 %1$.0f°C</string>
+
+    <string name="cmd_heat_title">热敷温度</string>
+    <string name="cmd_heat_desc">选好档位后点「开始理疗」。到温自动恒温；装置超过 55°C 会自己断电。</string>
+    <string name="cmd_heat_off">关闭</string>
+
+    <string name="cmd_vib_title">振动设置</string>
+    <string name="cmd_pulse_label">单次脉冲时长（每次震多久）</string>
+    <string name="cmd_pulse_100">100 ms</string>
+    <string name="cmd_pulse_300">300 ms</string>
+    <string name="cmd_pulse_500">500 ms</string>
+    <string name="cmd_pulse_1000">1000 ms</string>
+    <string name="cmd_session_label">理疗时长（一共做多久）</string>
+    <string name="cmd_session_once">单次</string>
+    <string name="cmd_session_5">5 分</string>
+    <string name="cmd_session_10">10 分</string>
+    <string name="cmd_session_15">15 分</string>
+    <string name="cmd_vib_desc">会话期间每 3 秒振一次，每次长度按上面的脉冲设置；选「单次」只振一下。</string>
+
+    <string name="cmd_btn_start">开始理疗</string>
+    <string name="cmd_btn_stop">停止热敷与振动</string>
+
     <string name="cmd_calib_title">关节零位校准</string>
     <string name="cmd_calib_desc">保持手腕自然伸直，点击后固件把当前姿态记为 0°</string>
     <string name="cmd_calib_btn">下发校准</string>
-    <string name="cmd_vib_title">振动提醒</string>
-    <string name="cmd_vib_desc">位掩码 bit1 = 0x02，固件按毫秒驱动马达</string>
-    <string name="cmd_vib_btn">发送振动</string>
-    <string name="cmd_frame_title">指令帧预览</string>
-    <string name="cmd_frame_note">0xBB + 4 字节掩码 + 4 字节时长 + 2 字节保留 + CRC8</string>
-    <string name="cmd_log_title">操作记录</string>
-    <string name="cmd_log_sent_calib">已发送校准指令（1 字节 0x01）</string>
-    <string name="cmd_log_sent_vib">已发送振动指令：%1$d ms</string>
+
+    <string name="cmd_log_title">下发记录</string>
+    <string name="cmd_log_sent_calib">已发送校准指令（0x01）</string>
+    <string name="cmd_log_sent_start">已下发：热敷 %1$d°C · 脉冲 %2$d ms</string>
+    <string name="cmd_log_sent_start_off">已下发：热敷关闭 · 脉冲 %1$d ms</string>
+    <string name="cmd_log_session_fmt">会话 %1$d 分钟，每 3 秒振动一次</string>
+    <string name="cmd_log_single_pulse">单次脉冲 %1$d ms</string>
+    <string name="cmd_log_sent_stop">已下发停止：振动关，热敷关</string>
+    <string name="cmd_log_heat_off">热敷：关闭</string>
+    <string name="cmd_log_no_channel">固件不支持理疗设置通道（需更新固件）</string>
+    <string name="cmd_log_no_ntc">装置未检测到温度探头，热敷不会启动</string>
     <string name="cmd_log_need_conn">未连接，指令未发送</string>
+
+    <string name="cmd_dev_no_ntc">装置没有检测到温度探头（NTC），热敷不可用。请检查探头与分压电阻的接线后重新连接。</string>
+    <string name="cmd_dev_sensor_fault">温度读数异常，热敷已暂停。请检查探头接线。</string>
+    <string name="cmd_dev_overtemp">已超温，装置自动断电，温度回落后才会恢复。</string>
+    <string name="cmd_dev_ineffective">加热无效：探头没贴紧加热片，或加热片没有通电。</string>
+    <string name="cmd_dev_watchdog">装置已安全切断输出，请重启装置。</string>
+
     <string name="cmd_ms_fmt">%1$d ms</string>
+
+    <!-- ===== 使用指导 ===== -->
+    <string name="guide_title">使用指导</string>
+    <string name="guide_entry">使用指导</string>
+    <string name="guide_lead">6 步，完成第一次理疗</string>
+    <string name="guide_lead_sub">建议按顺序做一遍。跳过连接或校准，后面的角度和热敷都会不正常。</string>
+
+    <string name="guide_s1_title">穿戴装置</string>
+    <string name="guide_s1_body">两个传感器分别贴在前臂背侧和手背，绑带不松不勒；手腕能自然伸直，线不压在关节上。</string>
+
+    <string name="guide_s2_title">连接手环</string>
+    <string name="guide_s2_body">打开手机蓝牙 → 底部「手环连接」→ 扫描 → 点 ESP32-C3。连上后首页会显示「已连接」，并开始出现实时角度。</string>
+
+    <string name="guide_s3_title">校准零位</string>
+    <string name="guide_s3_body">到「理疗」页最下方点「下发校准」，手腕自然伸直保持 2 秒。之后所有角度都以这个姿势为 0°。</string>
+
+    <string name="guide_s4_title">设置热敷温度</string>
+    <string name="guide_s4_body">在「理疗」页选 38~45°C，第一次建议 38 或 40。装置没检测到温度探头时会拒绝加热，页面会直接写明原因。</string>
+
+    <string name="guide_s5_title">设置振动并开始</string>
+    <string name="guide_s5_body">「单次脉冲时长」是每次震多久，「理疗时长」是一共做多久（期间每 3 秒振一次）。选好后点「开始理疗」。</string>
+
+    <string name="guide_s6_title">看数据、按时结束</string>
+    <string name="guide_s6_body">首页看实时屈伸角度与负荷评分，「数据」页看当天趋势。做完点「停止热敷与振动」，不要贴着皮肤长时间加热。</string>
+
+    <string name="guide_faq_title">常见问题</string>
+
+    <string name="guide_faq1_q">连上了却没有数据？</string>
+    <string name="guide_faq1_a">回「手环连接」重连一次。首页显示「数据中断」时，App 会在 5~8 秒内自动恢复；一直不恢复就手动重连。</string>
+
+    <string name="guide_faq2_q">热敷不热？</string>
+    <string name="guide_faq2_a">看「理疗」页的装置反馈：未检测到探头、超温、加热无效都会写明原因，按提示检查探头接线或加热片供电。</string>
+
+    <string name="guide_faq3_q">角度一直不是 0？</string>
+    <string name="guide_faq3_a">重新校准一次。校准时手臂要静止，别在活动过程中点校准，否则会把当时的姿势记成零位。</string>
+
+    <string name="guide_faq4_q">每次都要重新连接吗？</string>
+    <string name="guide_faq4_a">不用。连过一次后 App 会记住设备，下次打开自动重连；也可以在「手环连接」页手动断开。</string>
+
+    <string name="guide_footnote">装置检测到超温、探头异常或主程序卡死时会自己切断加热输出。软件保护不能替代硬件温控开关，长时间热敷请保持有人看护。</string>
 </resources>

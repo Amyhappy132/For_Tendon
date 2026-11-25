@@ -40,6 +40,9 @@ public final class MetricsStore implements BleManager.Listener {
 
     public interface Observer {
         void onMetrics(Metrics metrics);
+
+        /** 加热模块状态（1Hz）。老固件没有 ABCE 特征，不会回调。 */
+        default void onHeater(com.example.tendonai.ble.BleProtocol.HeaterStatus status) { }
     }
 
     private static final String PREF = "tendonai_metrics";
@@ -81,6 +84,7 @@ public final class MetricsStore implements BleManager.Listener {
     private boolean notifyPosted;
     private boolean dirty;
     private String dayKey;
+    private volatile BleProtocol.HeaterStatus heater;
 
     // ---- 当天累加器 ----
     private int frames;
@@ -174,6 +178,21 @@ public final class MetricsStore implements BleManager.Listener {
     @Override
     public void onStateChanged(BleManager.State state, String message) {
         scheduleNotify();
+    }
+
+    /** 加热状态：缓存一份给后进来的页面，同时推给正在看的页面。 */
+    @Override
+    public void onHeaterStatus(BleProtocol.HeaterStatus status) {
+        heater = status;
+        main.post(() -> {
+            if (observers.isEmpty()) return;
+            for (Observer o : observers) o.onHeater(status);
+        });
+    }
+
+    /** 最近一次加热状态；未收到过（或刚断开）返回 null。 */
+    public BleProtocol.HeaterStatus heaterStatus() {
+        return heater;
     }
 
     @Override
