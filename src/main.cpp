@@ -3,6 +3,7 @@
 #include <Wire.h>
 #include <math.h>
 #include "Heater.h"
+#include "AlertConfig.h"
 // ============================================================
 // BLE 服务 / 特征值 UUID（必须与 Android 端完全一致）
 // ============================================================
@@ -11,6 +12,8 @@
 #define CHARACTERISTIC_UUID_FOR_INS "ABCD"
 // 加热模块状态（只读 + 通知），不影响原有 0xAA 数据帧的解析
 #define CHARACTERISTIC_UUID_HEATER  "ABCE"
+// 姿势提醒状态（只读 + 通知），同样走独立特征
+#define CHARACTERISTIC_UUID_ALERT   "ABCF"
 
 // ============================================================
 // 数据帧协议（与 Android BleManager 对齐）
@@ -111,8 +114,26 @@ uint32_t vibNextPulse  = 0;
 uint16_t vibPulseMs    = 300;
 uint16_t vibIntervalMs = 3000;
 
-// 0xBC 理疗设置帧的处理要访问 gHeater（定义在后面），先声明
+// ============================================================
+// 姿势提醒（久弯震动）运行时状态
+// ------------------------------------------------------------
+// 参数默认值在 include/AlertConfig.h，App 用 0xBD 帧运行时可改。
+// ============================================================
+static bool     alertEnabled   = ALERT_BOOT_ENABLE;
+static float    alertThreshold = ALERT_THRESHOLD_DEG;
+static uint32_t alertHoldMs    = ALERT_HOLD_MS;
+static uint32_t alertPulseMs   = ALERT_PULSE_MS;
+
+static bool     alertHigh      = false;   // 当前是否处于超限姿势
+static bool     alertNotified  = false;   // 本次持续里是否已经震过（一次持续只提醒一次）
+static uint32_t alertHighSince = 0;
+static uint32_t alertHoldNow   = 0;       // 本次已持续多久（ms）
+static uint8_t  alertCount     = 0;       // 本次上电以来的提醒次数
+static float    alertLastDeg   = 0.0f;    // 最近一次关节角（状态帧用）
+
+// 0xBC / 0xBD 设置帧的处理要访问 gHeater、pCharAlert（定义在后面），先声明
 void applyTherapyFrame(const std::string& f);
+void applyAlertFrame(const std::string& f);
 
 // ============================================================
 // 解析客户端的指令帧
@@ -290,12 +311,18 @@ class MyCharCallbacks : public NimBLECharacteristicCallbacks {
 class instrumentCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* pC, NimBLEConnInfo& connInfo) override {
         std::string value = pC->getValue();
+        Serial.printf("[W] 收到写入 len=%u head=0x%02X\n",
+                      (unsigned)value.size(),
+                      value.empty() ? 0u : (unsigned)(uint8_t)value[0]);
+
         // 只认 0xBB 指令帧；以前还放过了字符 '1'，任意一字节指令都可能被当帧解析
         if (!value.empty() && (uint8_t)value[0] == 0xBB) {
             resolveFrame(value);                  //在回调中处理解析帧和指令
             Serial.println("收到帧");
         } else if (!value.empty() && (uint8_t)value[0] == 0xBC) {
             applyTherapyFrame(value);             // 理疗设置（温度 / 脉冲 / 会话）
+        } else if (!value.empty() && (uint8_t)value[0] == 0xBD) {
+            applyAlertFrame(value);               // 姿势提醒设置（开关 / 阈值 / 持续）
         }
     }
 };
@@ -638,6 +665,8 @@ void sendFrame(const float qJoint[4], float jointDeg, float roll, float pitch) {
 // ============================================================
 static Heater gHeater;
 static NimBLECharacteristic* pCharHeater = nullptr;
+// 姿势提醒状态（ABCF）。和 ABCE 一样是独立特征，App 不订阅也不影响原有功能。
+static NimBLECharacteristic* pCharAlert  = nullptr;
 
 // 加热状态帧（独立特征，14 字节，MTU 23 下也能单包发完）：
 //   [0..3]  温度 float32 LE（无效时为 NaN）
@@ -738,6 +767,185 @@ void applyTherapyFrame(const std::string& f) {
 
 
 // ============================================================
+// 姿势提醒（久弯震动）
+// ------------------------------------------------------------
+// 判断放在固件里，不依赖手机：手机放兜里、App 被后台杀掉、甚至没连 App，
+// 只要戴着装置，超限姿势保持够久就会震一下。
+//
+// 触发（任一项持续满足）：
+//   |关节屈伸角| >= alertThreshold（App 可设 15~60°，默认 40°）
+//   |前臂侧偏|   >= 20°（与 App 的「不良」判据一致）
+//   |前臂俯仰|   >= 35°
+// 持续 >= alertHoldMs（默认 5s）→ 振 alertPulseMs（默认 600ms）。
+//
+// 一次持续只提醒一次：震过之后必须等姿势回到「阈值 - 3°」以下才重新武装，
+// 否则伏案工作时会每隔几秒震一次。
+// ============================================================
+
+static void resetPostureAlert() {
+    alertHigh      = false;
+    alertNotified  = false;
+    alertHighSince = 0;
+    alertHoldNow   = 0;
+}
+
+/**
+ * 每个采样节拍调用一次。joint/roll/pitch 都是「相对校准零位」的角度。
+ * 调用方必须保证数据有效（两块 IMU 都读到、且已完成校准），
+ * 数据无效时调 resetPostureAlert()，不要拿 0° 当"姿势正常"。
+ */
+static void updatePostureAlert(uint32_t now, float joint, float roll, float pitch) {
+    alertLastDeg = joint;
+
+    if (!alertEnabled) {
+        resetPostureAlert();
+        return;
+    }
+
+    const float d = fabsf(joint);
+    const float r = fabsf(roll);
+    const float p = fabsf(pitch);
+
+    const bool over = (d >= alertThreshold)
+                   || (r >= ALERT_ROLL_LIMIT_DEG)
+                   || (p >= ALERT_PITCH_LIMIT_DEG);
+
+    if (!alertHigh) {
+        if (!over) {
+            alertHoldNow = 0;
+            return;
+        }
+        alertHigh      = true;
+        alertNotified  = false;
+        alertHighSince = now;
+        alertHoldNow   = 0;
+        return;                      // 从下一个节拍开始计时
+    }
+
+    // 滞回：三项都回到「阈值 - 3°」以下才算这次超限结束
+    const bool cleared = (d <= alertThreshold - ALERT_EXIT_HYST_DEG)
+                      && (r <= ALERT_ROLL_LIMIT_DEG - ALERT_EXIT_HYST_DEG)
+                      && (p <= ALERT_PITCH_LIMIT_DEG - ALERT_EXIT_HYST_DEG);
+    if (cleared) {
+        resetPostureAlert();
+        return;
+    }
+
+    alertHoldNow = now - alertHighSince;
+    if (alertNotified || alertHoldNow < alertHoldMs) return;
+
+    // 正在做理疗（会话震动或单次脉冲）就先不叠加，等马达空下来再提醒
+    if (vibSession || isvibrating) return;
+
+    vibrationTime   = alertPulseMs;
+    isvibrating     = true;
+    lastvirbatetime = now;
+    alertNotified   = true;
+    if (alertCount < 255) alertCount++;
+
+    Serial.printf("[P] 姿势超限 %.1fs（关节 %+.1f° 侧偏 %+.1f° 俯仰 %+.1f°）→ 震动 %lums，本次上电第 %u 次\n",
+                  alertHoldNow / 1000.0f, joint, roll, pitch,
+                  (unsigned long)alertPulseMs, (unsigned)alertCount);
+}
+
+// 姿势提醒状态帧（ABCF，16 字节，1Hz）
+//   [0]      flags: bit0 已开启 / bit1 当前超限 / bit2 本次已提醒 / bit3 理疗会话中
+//   [1]      阈值（°）
+//   [2]      持续时间设定（s）
+//   [3]      本次上电以来的提醒次数
+//   [4..5]   当前已持续 ms uint16 LE（超过 65.5s 封顶）
+//   [6..7]   提醒脉冲 ms uint16 LE
+//   [8..11]  当前关节角 float32 LE
+//   [12..14] 保留
+//   [15]     CRC8 = sum[0..14] mod 256
+static void sendAlertStatus() {
+    if (pCharAlert == nullptr) return;
+
+    uint8_t buf[16] = {0};
+    uint8_t flags = 0;
+    if (alertEnabled)  flags |= 0x01;
+    if (alertHigh)     flags |= 0x02;
+    if (alertNotified) flags |= 0x04;
+    if (vibSession)    flags |= 0x08;
+
+    buf[0] = flags;
+    buf[1] = (uint8_t)lroundf(alertThreshold);
+    buf[2] = (uint8_t)(alertHoldMs / 1000);
+    buf[3] = alertCount;
+
+    uint16_t hold  = (uint16_t)(alertHoldNow > 65535u ? 65535u : alertHoldNow);
+    uint16_t pulse = (uint16_t)alertPulseMs;
+    memcpy(&buf[4], &hold,  2);
+    memcpy(&buf[6], &pulse, 2);
+
+    float deg = alertLastDeg;
+    memcpy(&buf[8], &deg, 4);
+
+    uint8_t crc = 0;
+    for (uint8_t i = 0; i < 15; i++) crc = (uint8_t)(crc + buf[i]);
+    buf[15] = crc;
+
+    pCharAlert->setValue(buf, sizeof(buf));
+    pCharAlert->notify();
+}
+
+// 0xBD 姿势提醒设置帧（16 字节，WRITE 到 INS 特征）
+//   [0]      0xBD
+//   [1]      flags: bit0 开启, bit1 关闭, bit2 清零提醒次数
+//   [2]      阈值 °（0 = 不修改，15~60）
+//   [3]      持续时间 s（0 = 不修改，2~60）
+//   [4..5]   提醒脉冲 ms u16 LE（0 = 不修改，200~3000）
+//   [6..14]  保留
+//   [15]     CRC8 = sum[0..14] mod 256
+void applyAlertFrame(const std::string& f) {
+    if (f.size() < 16) { Serial.println("[P] 帧长不足 16，忽略"); return; }
+
+    uint8_t crc = 0;
+    for (int i = 0; i < 15; i++) crc = (uint8_t)(crc + (uint8_t)f[i]);
+    if ((uint8_t)f[15] != crc) {
+        Serial.printf("[P] CRC 错误 %02X != %02X，已忽略\n", (uint8_t)f[15], crc);
+        return;
+    }
+
+    const uint8_t flags = (uint8_t)f[1];
+    const uint8_t th    = (uint8_t)f[2];
+    const uint8_t holdS = (uint8_t)f[3];
+    uint16_t pulse = 0;
+    memcpy(&pulse, f.data() + 4, 2);
+
+    bool changed = false;
+
+    if (th) {
+        const float v = clampf((float)th, ALERT_THRESHOLD_MIN, ALERT_THRESHOLD_MAX);
+        if (v != alertThreshold) { alertThreshold = v; changed = true; }
+    }
+    if (holdS) {
+        uint32_t v = (uint32_t)holdS * 1000u;
+        if (v < ALERT_HOLD_MIN_MS) v = ALERT_HOLD_MIN_MS;
+        if (v > ALERT_HOLD_MAX_MS) v = ALERT_HOLD_MAX_MS;
+        if (v != alertHoldMs) { alertHoldMs = v; changed = true; }
+    }
+    if (pulse) {
+        uint32_t v = pulse;
+        if (v < ALERT_PULSE_MIN_MS) v = ALERT_PULSE_MIN_MS;
+        if (v > ALERT_PULSE_MAX_MS) v = ALERT_PULSE_MAX_MS;
+        alertPulseMs = (uint16_t)v;
+    }
+
+    if (flags & 0x01) { alertEnabled = true;  changed = true; }
+    if (flags & 0x02) { alertEnabled = false; changed = true; }
+    if (flags & 0x04) { alertCount = 0; }
+
+    // 参数一变，正在计时的这一次作废，否则用旧阈值进的事件会按新阈值判退出
+    if (changed) resetPostureAlert();
+
+    Serial.printf("[P] 设置：%s  阈值 %.0f°  持续 %.1fs  脉冲 %lums\n",
+                  alertEnabled ? "开启" : "关闭", alertThreshold,
+                  alertHoldMs / 1000.0f, (unsigned long)alertPulseMs);
+}
+
+
+// ============================================================
 // 初始化 BLE
 // ============================================================
 void initBle() {
@@ -770,6 +978,13 @@ void initBle() {
     // 加热状态：只读 + 通知，App 未订阅时对原有功能零影响
     pCharHeater = pService->createCharacteristic(
         CHARACTERISTIC_UUID_HEATER,
+        NIMBLE_PROPERTY::READ |
+        NIMBLE_PROPERTY::NOTIFY
+    );
+
+    // 姿势提醒状态：只读 + 通知，1Hz 推 16 字节（开关/阈值/已持续/次数/当前角度）
+    pCharAlert = pService->createCharacteristic(
+        CHARACTERISTIC_UUID_ALERT,
         NIMBLE_PROPERTY::READ |
         NIMBLE_PROPERTY::NOTIFY
     );
@@ -1019,6 +1234,9 @@ void loop() {
     float ax3 = 0.0f, ay3 = 0.0f, az3 = 0.0f;   // 三个轴的投影，仅诊断用
 
     if (!ok0 || !ok1) {
+        // 没有可信姿态，提醒计时作废：不能拿上一次的角度继续累计
+        resetPostureAlert();
+
         // 连续失败到阈值就重建总线（每秒最多一次）
         if (attempted && i2cFailStreak >= 10) {
             i2cCooldownUntil = now + 500;   // 500ms 内不再碰总线，压掉错误刷屏
@@ -1079,6 +1297,11 @@ void loop() {
             if (calibrated) {
                 rollOut  = wrapDeg180(s0.roll  - calRoll);
                 pitchOut = wrapDeg180(s0.pitch - calPitch);
+                // 姿势提醒必须在 50Hz 节拍里判：1Hz 判会把「5 秒」变成 5~6 秒，
+                // 也抓不到两次诊断之间恢复过又弯回去的情况。
+                updatePostureAlert(now, jointDeg, rollOut, pitchOut);
+            } else {
+                resetPostureAlert();   // 未校准的角度没有意义
             }
 
             sendFrame(qHinge, jointDeg, rollOut, pitchOut);
@@ -1105,6 +1328,14 @@ void loop() {
                               gHeater.ntcOhm() / 1000.0f, gHeater.stateText());
             }
             sendHeaterStatus();
+        }
+
+        // ---------- 姿势提醒诊断（1Hz） ----------
+        sendAlertStatus();
+        if (alertEnabled) {
+            Serial.printf("[P] alert=on  hold=%.1f/%.1fs  over=%d  joint=%+.1f  count=%u\n",
+                          alertHoldNow / 1000.0f, alertHoldMs / 1000.0f,
+                          (int)alertHigh, alertLastDeg, (unsigned)alertCount);
         }
         if (diagFrames > 0) {
             Serial.printf("[A] joint=%+6.1f  tot=%5.1f  xyz=(%+6.1f %+6.1f %+6.1f)  rOut=%+5.1f pOut=%+5.1f  cal=%d  tx=%lu  i2c=%lu  sub=%d  mtu=%u  itv=%.1fms\n",
