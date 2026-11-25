@@ -2,12 +2,15 @@
 #include <NimBLEDevice.h>
 #include <Wire.h>
 #include <math.h>
+#include "Heater.h"
 // ============================================================
 // BLE 服务 / 特征值 UUID（必须与 Android 端完全一致）
 // ============================================================
 #define SERVICE_UUID                "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
 #define CHARACTERISTIC_UUID         "beb5483e-36e1-4688-b7f5-ea07361b26a8"
 #define CHARACTERISTIC_UUID_FOR_INS "ABCD"
+// 加热模块状态（只读 + 通知），不影响原有 0xAA 数据帧的解析
+#define CHARACTERISTIC_UUID_HEATER  "ABCE"
 
 // ============================================================
 // 数据帧协议（与 Android BleManager 对齐）
@@ -610,6 +613,38 @@ void sendFrame(const float qJoint[4], float jointDeg, float roll, float pitch) {
     if (!pCharacteristic->notify()) diagNotifyFail++;
 }
 
+// ============================================================
+// 加热模块
+// ============================================================
+static Heater gHeater;
+static NimBLECharacteristic* pCharHeater = nullptr;
+
+// 加热状态帧（独立特征，14 字节，MTU 23 下也能单包发完）：
+//   [0..3]  温度 float32 LE（无效时为 NaN）
+//   [4..7]  目标温度 float32 LE
+//   [8..11] 实际占空比 float32 LE（0~1）
+//   [12]    状态枚举（见 Heater::State）
+//   [13]    CRC8 = 前 13 字节之和 mod 256
+static void sendHeaterStatus() {
+    if (pCharHeater == nullptr) return;
+
+    uint8_t buf[14];
+    float t  = gHeater.temperatureC();
+    float tg = gHeater.targetC();
+    float d  = gHeater.duty();
+    memcpy(&buf[0],  &t,  4);
+    memcpy(&buf[4],  &tg, 4);
+    memcpy(&buf[8],  &d,  4);
+    buf[12] = (uint8_t)gHeater.state();
+
+    uint8_t crc = 0;
+    for (uint8_t i = 0; i < 13; i++) crc = (uint8_t)(crc + buf[i]);
+    buf[13] = crc;
+
+    pCharHeater->setValue(buf, sizeof(buf));
+    pCharHeater->notify();   // 与 0xAA 帧同理：无订阅者时返回值也不可靠，不计入诊断
+}
+
 
 // ============================================================
 // 初始化 BLE
@@ -640,6 +675,13 @@ void initBle() {
     );
 
     pCharacteristic_For_Ins->setCallbacks(new instrumentCallbacks());
+
+    // 加热状态：只读 + 通知，App 未订阅时对原有功能零影响
+    pCharHeater = pService->createCharacteristic(
+        CHARACTERISTIC_UUID_HEATER,
+        NIMBLE_PROPERTY::READ |
+        NIMBLE_PROPERTY::NOTIFY
+    );
 
     NimBLEAdvertising* pAdvertising = NimBLEDevice::getAdvertising();
     pAdvertising->addServiceUUID(SERVICE_UUID);
@@ -793,9 +835,15 @@ void setup() {
     pinMode(virpin, OUTPUT);
     digitalWrite(virpin, LOW);
 
+    // 加热 MOS 栅极同理，而且后果更严重：悬空导通就是一直全功率加热。
+    // 这里在 Serial / I2C 初始化之前就把它钉死在关断电平。
+    pinMode(HEATER_PWM_PIN, OUTPUT);
+    digitalWrite(HEATER_PWM_PIN, HEATER_ACTIVE_HIGH ? LOW : HIGH);
+
     Serial.begin(115200);
     Serial.println("ESP32-C3 双 MPU6050 关节姿态检测启动...");
 
+    gHeater.begin();
     initMpu();
     initBle();
 
@@ -805,6 +853,10 @@ void setup() {
 
 void loop() {
     uint32_t now = millis();
+
+    // 加热控制独立于 IMU 节拍：loop 里下面那个 `return` 会让 50Hz 之外的
+    // 迭代直接跳过，如果把 update 放在 return 之后，控温就变成每秒几次了。
+    gHeater.update(now);
 
     // 新连接进来时发现还有旧链路：在主循环里断开，避免污染新连接的通知
     if (kickHandle != 0xFFFF && gServer != nullptr) {
@@ -931,6 +983,23 @@ void loop() {
     // ---------- 1Hz 诊断输出（串口调试的唯一依据） ----------
     if (now - lastDbg >= 1000) {
         lastDbg = now;
+
+        // ---------- 加热模块诊断（1Hz） ----------
+        // 温度无效时打印 ---- 而不是上一次的值：传感器掉了不能看起来还正常。
+        {
+            const float t = gHeater.temperatureC();
+            if (isnan(t)) {
+                Serial.printf("[H] temp=  ----  target=%5.1f  duty=%3.0f%%  adc=%umV  state=%s\n",
+                              gHeater.targetC(), gHeater.duty() * 100.0f,
+                              (unsigned)gHeater.lastMilliVolts(), gHeater.stateText());
+            } else {
+                Serial.printf("[H] temp=%5.1f  target=%5.1f  duty=%3.0f%%  adc=%umV  R=%5.1fk  state=%s\n",
+                              t, gHeater.targetC(), gHeater.duty() * 100.0f,
+                              (unsigned)gHeater.lastMilliVolts(),
+                              gHeater.ntcOhm() / 1000.0f, gHeater.stateText());
+            }
+            sendHeaterStatus();
+        }
         if (diagFrames > 0) {
             Serial.printf("[A] joint=%+6.1f  tot=%5.1f  xyz=(%+6.1f %+6.1f %+6.1f)  rOut=%+5.1f pOut=%+5.1f  cal=%d  tx=%lu  i2c=%lu  sub=%d  mtu=%u  itv=%.1fms\n",
                           jointDeg, totalDeg, ax3, ay3, az3, rollOut, pitchOut, (int)calibrated,
