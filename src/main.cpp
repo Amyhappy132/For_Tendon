@@ -551,6 +551,7 @@ void loop() {
                           s0.qx, s0.qy, s0.qz, s0.qw,
                           s1.qx, s1.qy, s1.qz, s1.qw,
                           jointDeg);
+            Serial.printf("pitch:%.2f",s0.pitch-s1.pitch);
         }
     }
 
