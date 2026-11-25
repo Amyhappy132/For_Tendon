@@ -23,6 +23,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.core.content.ContextCompat;
@@ -126,9 +127,12 @@ public final class BleManager {
     private volatile State state = State.IDLE;
     private volatile String connectedAddress;
     private volatile BleProtocol.ImuFrame lastFrame;
+    /** 最近一帧到达时的 elapsedRealtime；用来判断「已连接但数据停了」。 */
+    private volatile long lastFrameElapsedMs;
 
     private boolean userInitiatedDisconnect;
     private boolean servicesDiscoveryStarted;
+    private int discoveryRetries;
     private int reconnectAttempts;
 
     /** true = 「添加设备」模式：只上报发现的设备，不自动连接。 */
@@ -461,6 +465,7 @@ public final class BleManager {
         userInitiatedDisconnect = false;
         connectedAddress = device.getAddress();
         servicesDiscoveryStarted = false;
+        discoveryRetries = 0;
         dataChar = null;
         insChar = null;
 
@@ -531,6 +536,12 @@ public final class BleManager {
         @Override
         public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
             main.post(() -> {
+                // 关键：只处理「当前这条」GATT 的回调。
+                // closeGatt()/重新 connect() 之后，旧 GATT 的 DISCONNECTED 回调还会
+                // 迟到 1~2 秒才投递到主线程；不拦掉就会出现「刚连上又被置为断开」、
+                // 甚至触发一次多余的重连（表现为界面上状态来回跳）。
+                if (g != gatt) return;
+
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                     if (connectedAddress != null) {
                         prefs.edit().putString(PREF_LAST_ADDRESS, connectedAddress).apply();
@@ -560,6 +571,9 @@ public final class BleManager {
                     dataChar = null;
                     insChar = null;
                     assembler.reset();      // 丢掉半帧，避免下次连上后拼错
+                    // 断开后必须 close()：否则这条 GATT 客户端会一直挂在系统里，
+                    // 反复重连几十次后部分机型会 connectGatt 返回 null（连接数用尽）。
+                    closeGatt();
                     emitState(State.DISCONNECTED,
                             app.getString(com.example.tendonai.R.string.ble_state_disconnected));
                     if (!userInitiatedDisconnect) scheduleReconnect();
@@ -569,15 +583,29 @@ public final class BleManager {
 
         @Override
         public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
-            main.post(() -> startServicesDiscovery(g));
+            main.post(() -> {
+                if (g != gatt) return;
+                startServicesDiscovery(g);
+            });
         }
 
         @Override
         public void onServicesDiscovered(BluetoothGatt g, int status) {
             main.post(() -> {
+                if (g != gatt) return;
                 servicesDiscoveryStarted = true;
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    emitError(app.getString(com.example.tendonai.R.string.ble_service_missing));
+                    // 少数 ROM 在刚连上 + 请求 MTU 后立刻 discovery 会返回失败，
+                    // 此时直接放弃会让界面永远停在“已连接”但没有任何特征。
+                    if (discoveryRetries < 2 && state != State.READY) {
+                        discoveryRetries++;
+                        servicesDiscoveryStarted = false;
+                        main.postDelayed(() -> {
+                            if (g == gatt && state != State.READY) startServicesDiscovery(g);
+                        }, 800L);
+                    } else {
+                        emitError(app.getString(com.example.tendonai.R.string.ble_service_missing));
+                    }
                     return;
                 }
                 boolean ok = bindCharacteristics(g);
@@ -603,6 +631,7 @@ public final class BleManager {
         @Override
         public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
             main.post(() -> {
+                if (g != gatt) return;
                 if (status == BluetoothGatt.GATT_SUCCESS && state != State.READY) {
                     emitState(State.READY, app.getString(com.example.tendonai.R.string.ble_state_ready));
                     startRssiPolling();
@@ -614,6 +643,7 @@ public final class BleManager {
         @Override
         @SuppressWarnings("deprecation")
         public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
+            if (g != gatt) return;
             handleIncoming(c.getValue());
         }
 
@@ -622,6 +652,7 @@ public final class BleManager {
         public void onCharacteristicChanged(BluetoothGatt g,
                                             BluetoothGattCharacteristic c,
                                             byte[] value) {
+            if (g != gatt) return;
             handleIncoming(value);
         }
 
@@ -657,6 +688,7 @@ public final class BleManager {
         lastFrameCounter = f.frameCounter;
         lastFrameAtMs = stamp;
         lastFrame = f;
+        lastFrameElapsedMs = SystemClock.elapsedRealtime();
 
         // 帧率统计（1 秒窗口）
         long now = System.currentTimeMillis();
@@ -806,6 +838,23 @@ public final class BleManager {
     public int getCurrentRssi() { return currentRssi; }
     public int getCurrentFps() { return currentFps; }
     public String getConnectedAddress() { return connectedAddress; }
+
+    /**
+     * 距离上一帧过了多久（毫秒）。从来没收到过帧返回 Long.MAX_VALUE。
+     *
+     * 为什么需要：BLE 链路本身可能还「连着」，但固件那边 I2C 掉线 / 传感器松动后
+     * 就不再发包了。此时 state 仍是 READY、界面上的角度会永远停在最后一个值，
+     * 会被误认为是实时数据。用这个值判定「数据中断」。
+     */
+    public long lastFrameAgeMs() {
+        long t = lastFrameElapsedMs;
+        return t == 0L ? Long.MAX_VALUE : SystemClock.elapsedRealtime() - t;
+    }
+
+    /** 连接正常且 2 秒内有新帧，才算真正的「有实时数据」。 */
+    public boolean isStreaming() {
+        return state == State.READY && lastFrameAgeMs() < 2000L;
+    }
 
     public String getSavedAddress() {
         return prefs.getString(PREF_LAST_ADDRESS, null);

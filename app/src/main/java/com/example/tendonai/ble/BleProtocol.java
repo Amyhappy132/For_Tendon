@@ -185,9 +185,12 @@ public final class BleProtocol {
         if (v2) {
             roll  = readFloatLE(data, OFFSET_ROLL);
             pitch = readFloatLE(data, OFFSET_PITCH);
-            // roll/pitch 不参与 CRC，必须自己判有效性，否则坏值会污染姿态评估
+            // roll/pitch 不参与 CRC，必须自己判有效性，否则坏值会污染姿态评估。
+            // 注意：这两个字段是「相对中立姿态的偏差」，手腕大幅翻转时 pitch 会超过
+            // ±90°（不可能像绝对姿态那样夹在 ±90 内），所以这里放宽到 ±180，
+            // 否则一旦手臂抬过肩，整帧会被当成坏帧丢掉，界面就“数据停了”。
             if (!Float.isFinite(roll) || !Float.isFinite(pitch)) return null;
-            if (Math.abs(roll) > 180f || Math.abs(pitch) > 90f) return null;
+            if (Math.abs(roll) > 180f || Math.abs(pitch) > 180f) return null;
         }
 
         // 丢弃明显被毒化的数值（无线干扰 / 半帧）
@@ -278,7 +281,11 @@ public final class BleProtocol {
                     }
                 }
                 // 4) 再按 56 字节（v1）判定
-                if ((buf[OFFSET_CRC_V1] & 0xFF) == crc) {
+                //    只有在「缓冲区已经够长、且第 56 字节正好是下一帧的同步头」时才认，
+                //    否则 64 字节帧被拆包后，恰好凑到 56~63 字节时有一定概率（1/256）
+                //    被误判成旧协议帧：那会把半帧当整帧吃掉，后面连续几帧都错位。
+                if (len >= FRAME_LEN && buf[FRAME_LEN_LEGACY] == FRAME_HEADER
+                        && (buf[OFFSET_CRC_V1] & 0xFF) == crc) {
                     ImuFrame f = parse(buf, FRAME_LEN_LEGACY);
                     if (f != null) {
                         consume(FRAME_LEN_LEGACY);
