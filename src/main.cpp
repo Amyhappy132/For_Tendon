@@ -2,7 +2,6 @@
 #include <NimBLEDevice.h>
 #include <Wire.h>
 #include <math.h>
-#include <vector>
 // ============================================================
 // BLE 服务 / 特征值 UUID（必须与 Android 端完全一致）
 // ============================================================
@@ -98,12 +97,29 @@ uint32_t lastvirbatetime;
 // ============================================================
 // 解析客户端的指令帧
 // ============================================================
+// 振动时长上限：坏帧 / 误码可能给出一个巨大的毫秒数，把马达一直开着。
+static const uint32_t VIB_MAX_MS = 5000;
+
 void resolveFrame(std::string frame){
     if (frame.size() < 12) return;
+    if ((uint8_t)frame[0] != 0xBB) return;
+
+    // 校验 CRC8（App 端 buildCommandFrame 按 sum[0..10] 算）
+    uint8_t crc = 0;
+    for (int i = 0; i < 11; i++) crc = (uint8_t)(crc + (uint8_t)frame[i]);
+    if ((uint8_t)frame[11] != crc) {
+        Serial.printf("[CMD] CRC 错误 %02X != %02X，已忽略\n",
+                      (uint8_t)frame[11], crc);
+        return;
+    }
+
     uint32_t Rtime = 0;
     uint32_t ins = 0;
     memcpy(&Rtime,&frame[5],4);
     memcpy(&ins,&frame[1],4);
+
+    if (Rtime > VIB_MAX_MS) Rtime = VIB_MAX_MS;   // 夹住，防止马达长转
+    vibrationTime = Rtime;
 
     for(int i = 0;i<32;i++){
         if((ins >> i) & 1){
@@ -119,8 +135,7 @@ void resolveFrame(std::string frame){
             }
         }
     }
-    Serial.printf("收到的震动时间:%d\n",Rtime);
-    vibrationTime = Rtime;
+    Serial.printf("收到的震动时间:%lu\n",(unsigned long)Rtime);
 }
 
 // ---- 单传感器融合状态 ----
@@ -198,7 +213,8 @@ class MyCharCallbacks : public NimBLECharacteristicCallbacks {
 class instrumentCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* pC, NimBLEConnInfo& connInfo) override {
         std::string value = pC->getValue();
-        if (!value.empty() && (value[0] == '1' || value[0] == 0xBB)) {
+        // 只认 0xBB 指令帧；以前还放过了字符 '1'，任意一字节指令都可能被当帧解析
+        if (!value.empty() && (uint8_t)value[0] == 0xBB) {
             resolveFrame(value);                  //在回调中处理解析帧和指令
             Serial.println("收到帧");
         }
@@ -339,8 +355,16 @@ static bool resetFromAccel(Imu& s, float ax, float ay, float az) {
 bool readImu(uint8_t addr, float& ax, float& ay, float& az, float& gx, float& gy, float& gz) {
     Wire.beginTransmission(addr);
     Wire.write(0x3B);            // ACCEL_XOUT_H
-    if (Wire.endTransmission(false) != 0) return false;
-    if (Wire.requestFrom((int)addr, 14) != 14) return false;
+    if (Wire.endTransmission(false) != 0) {
+        // 事务没收尾时，接收缓冲里可能留着上一次的半截数据；
+        // 不清掉的话下一帧会从错位的字节开始读，角速度直接变成跳变值。
+        while (Wire.available()) Wire.read();
+        return false;
+    }
+    if (Wire.requestFrom((int)addr, 14) != 14) {
+        while (Wire.available()) Wire.read();   // 同上：丢弃残包，避免错位
+        return false;
+    }
 
     int16_t axr = (int16_t)(Wire.read() << 8 | Wire.read());
     int16_t ayr = (int16_t)(Wire.read() << 8 | Wire.read());
@@ -573,12 +597,39 @@ void initBle() {
     Serial.println("BLE 广播已启动，等待连接...");
 }
 
+// I2C 时钟：默认 400kHz。杜邦线较长 / 传感器供电偏弱时总线会撑不住，
+// 自愈逻辑会在反复掉线后自动降速（见 recoverI2c）。
+static uint32_t i2cClockHz = 400000;
+
+/**
+ * 把一块 MPU6050 的必要寄存器写一遍。
+ * 抽出来是为了让「开机初始化」和「I2C 掉线后的自愈」复用同一份配置，
+ * 避免两处寄存器值不一致。
+ */
+static bool mpuConfigure(uint8_t addr) {
+    static const uint8_t regs[5][2] = {
+        {0x6B, 0x00},   // PWR_MGMT_1：唤醒（清 SLEEP）
+        {0x1C, 0x00},   // ACCEL_CONFIG：±2g
+        {0x1B, 0x00},   // GYRO_CONFIG：±250°/s
+        {0x1A, 0x03},   // CONFIG：数字低通 44Hz(acc)/42Hz(gyro)
+        {0x19, 0x09},   // SMPLRT_DIV：1kHz/(1+9)=100Hz
+    };
+    bool ok = true;
+    for (int i = 0; i < 5; i++) {
+        Wire.beginTransmission(addr);
+        Wire.write(regs[i][0]);
+        Wire.write(regs[i][1]);
+        if (Wire.endTransmission() != 0) ok = false;
+    }
+    return ok;
+}
+
 // ============================================================
 // 初始化两个 MPU6050（同一 I2C 总线，不同地址）
 // ============================================================
 void initMpu() {
     Wire.begin(8, 9);    // SDA=8, SCL=9（ESP32-C3）
-    Wire.setClock(400000);
+    Wire.setClock(i2cClockHz);
 
     // 先报一遍 WHO_AM_I：远端那块 AD0 没接 3V3 时只会看到 0x68，接线问题一眼可见
     uint8_t addrs[2] = { MPU0_ADDR, MPU1_ADDR };
@@ -594,28 +645,72 @@ void initMpu() {
     }
 
     for (uint8_t addr : addrs) {
-        // 唤醒（清除 SLEEP 位）
-        Wire.beginTransmission(addr);
-        Wire.write(0x6B); Wire.write(0x00);
-        Wire.endTransmission();
-        // 加速度计量程 ±2g
-        Wire.beginTransmission(addr);
-        Wire.write(0x1C); Wire.write(0x00);
-        Wire.endTransmission();
-        // 陀螺仪量程 ±250°/s
-        Wire.beginTransmission(addr);
-        Wire.write(0x1B); Wire.write(0x00);
-        Wire.endTransmission();
-        // 数字低通 44Hz(加速度)/42Hz(陀螺)：原来默认 260Hz，手抖噪声直接灌进姿态
-        Wire.beginTransmission(addr);
-        Wire.write(0x1A); Wire.write(0x03);
-        Wire.endTransmission();
-        // 采样率 1kHz/(1+9)=100Hz
-        Wire.beginTransmission(addr);
-        Wire.write(0x19); Wire.write(0x09);
-        Wire.endTransmission();
+        mpuConfigure(addr);
     }
     delay(100);
+}
+
+// ============================================================
+// I2C 自愈
+// ------------------------------------------------------------
+// 实测（5 分钟串口记录）：设备跑到 ~132 秒时 I2C 突然开始连续返回 Error -1，
+// 之后再也没有恢复，BLE 还连着但一帧都发不出去 —— App 那边表现成"数据冻住"。
+// 原因通常是总线被从机拉低（传感器供电抖动 / 杜邦线接触不良）导致控制器卡死，
+// 单纯重试 readImu 是救不回来的，必须：
+//   1) 用 9 个 SCL 时钟把卡在半途的从机"顶"出当前字节（释放 SDA）；
+//   2) end() 掉重新 begin()，让控制器重新初始化；
+//   3) 重写一遍 MPU6050 寄存器（掉线期间寄存器可能被复位）。
+//
+// 策略：连续失败 10 次（≈200ms）先静默 500ms（避免 50Hz 刷屏把串口灌满），
+//       每秒最多重建一次总线；10 秒内反复掉 3 次就把时钟从 400kHz 降到 100kHz。
+// ============================================================
+static int      i2cFailStreak    = 0;
+static uint32_t i2cCooldownUntil = 0;
+static uint32_t i2cRecoverAt     = 0;
+static uint32_t i2cLastRecoverAt = 0;
+static int      i2cRecoverBurst  = 0;
+
+/** 从机把 SDA 拉低不放时，手动打时钟把它顶出来（标准 I2C 总线恢复流程）。 */
+static void i2cBusClear() {
+    pinMode(9, OUTPUT);          // SCL
+    pinMode(8, INPUT_PULLUP);    // SDA
+    for (int i = 0; i < 9; i++) {
+        digitalWrite(9, LOW);  delayMicroseconds(5);
+        digitalWrite(9, HIGH); delayMicroseconds(5);
+    }
+    // 补一个 STOP：SCL 高电平期间 SDA 由低变高
+    pinMode(8, OUTPUT);
+    digitalWrite(8, LOW);  delayMicroseconds(5);
+    digitalWrite(9, HIGH); delayMicroseconds(5);
+    digitalWrite(8, HIGH); delayMicroseconds(5);
+    pinMode(8, INPUT_PULLUP);
+}
+
+static void recoverI2c() {
+    uint32_t now = millis();
+    // 10 秒内反复掉线 → 线材/供电撑不住 400kHz，降速换稳定性
+    if (now - i2cLastRecoverAt < 10000) i2cRecoverBurst++;
+    else i2cRecoverBurst = 1;
+    i2cLastRecoverAt = now;
+    if (i2cRecoverBurst >= 3 && i2cClockHz > 100000) {
+        i2cClockHz = 100000;
+        Serial.println("[I2C] 10s 内反复掉线，时钟降到 100kHz");
+    }
+
+    Serial.printf("[I2C] 连续读失败，重建总线（clock=%lukHz）\n",
+                  (unsigned long)(i2cClockHz / 1000));
+    Wire.end();
+    i2cBusClear();
+    Wire.begin(8, 9);
+    Wire.setClock(i2cClockHz);
+
+    const bool okA = mpuConfigure(MPU0_ADDR);
+    const bool okB = mpuConfigure(MPU1_ADDR);
+    if (!okA || !okB) {
+        Serial.printf("[I2C] 重配失败 0x%02X=%d 0x%02X=%d（检查供电/接线）\n",
+                      MPU0_ADDR, (int)okA, MPU1_ADDR, (int)okB);
+    }
+    delay(5);
 }
 
 //震动功能
@@ -636,6 +731,11 @@ void smart_virbate(uint32_t now){
     }
 }
 void setup() {
+    // 先把振动脚初始化为低电平：GPIO3 复位后是悬空的，马达驱动管输入浮空时
+    // 可能被感应电平点一下，表现为开机瞬间"嗡"一声。初始化顺序提到最前面。
+    pinMode(virpin, OUTPUT);
+    digitalWrite(virpin, LOW);
+
     Serial.begin(115200);
     Serial.println("ESP32-C3 双 MPU6050 关节姿态检测启动...");
 
@@ -644,8 +744,6 @@ void setup() {
 
     lastTick = millis();
     lastUs = micros();
-
-    pinMode(virpin,OUTPUT);
 }
 
 void loop() {
@@ -664,14 +762,34 @@ void loop() {
     if (!(dt > 0.001f && dt < 0.05f)) dt = 0.02f;
 
     float a[2][3] = {}, g[2][3] = {};
-    const bool ok0 = readImu(MPU0_ADDR, a[0][0], a[0][1], a[0][2], g[0][0], g[0][1], g[0][2]);
-    const bool ok1 = readImu(MPU1_ADDR, a[1][0], a[1][1], a[1][2], g[1][0], g[1][1], g[1][2]);
+    bool ok0 = false, ok1 = false;
+
+    // 冷却期内不碰总线：一颗传感器彻底掉线时，50Hz 重试会让串口每秒刷 50 行长错误，
+    // 把 115200 带宽占满，连正常日志都看不到。
+    const bool attempted = (now >= i2cCooldownUntil);
+    if (attempted) {
+        ok0 = readImu(MPU0_ADDR, a[0][0], a[0][1], a[0][2], g[0][0], g[0][1], g[0][2]);
+        ok1 = readImu(MPU1_ADDR, a[1][0], a[1][1], a[1][2], g[1][0], g[1][1], g[1][2]);
+        if (ok0 && ok1) {
+            i2cFailStreak = 0;
+        } else {
+            diagI2cFail++;
+            if (i2cFailStreak < 100) i2cFailStreak++;
+        }
+    }
 
     float jointDeg = 0.0f, rollOut = 0.0f, pitchOut = 0.0f, totalDeg = 0.0f;
     float ax3 = 0.0f, ay3 = 0.0f, az3 = 0.0f;   // 三个轴的投影，仅诊断用
 
     if (!ok0 || !ok1) {
-        diagI2cFail++;
+        // 连续失败到阈值就重建总线（每秒最多一次）
+        if (attempted && i2cFailStreak >= 10) {
+            i2cCooldownUntil = now + 500;   // 500ms 内不再碰总线，压掉错误刷屏
+            if (now - i2cRecoverAt >= 1000) {
+                i2cRecoverAt = now;
+                recoverI2c();
+            }
+        }
     } else {
         imuStep(s0, dt, a[0][0], a[0][1], a[0][2], g[0][0], g[0][1], g[0][2]);
         imuStep(s1, dt, a[1][0], a[1][1], a[1][2], g[1][0], g[1][1], g[1][2]);
@@ -734,10 +852,18 @@ void loop() {
     // ---------- 1Hz 诊断输出（串口调试的唯一依据） ----------
     if (now - lastDbg >= 1000) {
         lastDbg = now;
-        Serial.printf("[A] joint=%+6.1f  tot=%5.1f  xyz=(%+6.1f %+6.1f %+6.1f)  rOut=%+5.1f pOut=%+5.1f  cal=%d  tx=%lu  i2c=%lu  ntf=%lu  mtu=%u  itv=%.1fms\n",
-                      jointDeg, totalDeg, ax3, ay3, az3, rollOut, pitchOut, (int)calibrated,
-                      (unsigned long)diagFrames, (unsigned long)diagI2cFail,
-                      (unsigned long)diagNotifyFail, connMtu, connInterval * 1.25f);
+        if (diagFrames > 0) {
+            Serial.printf("[A] joint=%+6.1f  tot=%5.1f  xyz=(%+6.1f %+6.1f %+6.1f)  rOut=%+5.1f pOut=%+5.1f  cal=%d  tx=%lu  i2c=%lu  ntf=%lu  mtu=%u  itv=%.1fms\n",
+                          jointDeg, totalDeg, ax3, ay3, az3, rollOut, pitchOut, (int)calibrated,
+                          (unsigned long)diagFrames, (unsigned long)diagI2cFail,
+                          (unsigned long)diagNotifyFail, connMtu, connInterval * 1.25f);
+        } else {
+            // 这一秒一帧都没发出去：此时 jointDeg 只是本 tick 的局部 0，
+            // 直接打印会被误读成"角度真的是 0°"，所以显式标出来。
+            Serial.printf("[A] joint=  ----  本秒 0 帧（I2C 故障）  i2c=%lu  ntf=%lu  streak=%d  clock=%lukHz\n",
+                          (unsigned long)diagI2cFail, (unsigned long)diagNotifyFail,
+                          i2cFailStreak, (unsigned long)(i2cClockHz / 1000));
+        }
         Serial.printf("[B] r0=%+6.1f p0=%+6.1f | r1=%+6.1f p1=%+6.1f | st=%d/%d\n",
                       s0.roll, s0.pitch, s1.roll, s1.pitch,
                       s0.staticCount, s1.staticCount);
