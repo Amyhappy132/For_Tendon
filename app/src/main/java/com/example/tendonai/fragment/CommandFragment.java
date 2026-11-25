@@ -101,6 +101,9 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
 
     @Override
     public void onMetrics(@NonNull Metrics m) {
+        // 心跳可能在 detach 之后才投递到主线程：updateStatus() 里要取资源文案，
+        // 不先判断会抛 IllegalStateException（切 Tab / 退到后台时偶发闪退）。
+        if (!isAdded() || getView() == null) return;
         updateStatus();
     }
 

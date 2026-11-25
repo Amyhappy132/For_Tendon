@@ -118,7 +118,8 @@ public class DataFragment extends Fragment implements MetricsStore.Observer {
 
     @Override
     public void onMetrics(@NonNull Metrics m) {
-        if (trendBars == null) return;
+        // 同 HomeFragment：心跳可能在 detach 之后才投递，先挡住再取资源
+        if (!isAdded() || getView() == null || trendBars == null) return;
         render(m);
     }
 

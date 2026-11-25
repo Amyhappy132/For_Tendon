@@ -38,7 +38,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * 职责：
  *   - 运行时权限判断（Android 12+ / Android 11- 两套）
  *   - 扫描并过滤 ESP32-C3（按广播名或 Service UUID）
- *   - 连接 GATT、请求 MTU 64、发现服务、订阅 56 字节 NOTIFY 帧
+ *   - 连接 GATT、请求 MTU 517（固件侧给到 247）、发现服务、订阅 64 字节 NOTIFY 帧
  *   - 解析帧并分发给 Listener（主线程回调）
  *   - 下行：校准指令、0xBB 指令帧（振动等）
  *   - RSSI 轮询、帧率统计、断线自动重连
@@ -458,6 +458,10 @@ public final class BleManager {
             emitError(app.getString(com.example.tendonai.R.string.ble_need_permission));
             return;
         }
+        if (!isBluetoothEnabled()) {
+            emitError(app.getString(com.example.tendonai.R.string.ble_enable_bluetooth));
+            return;
+        }
         pickerMode = false;
         stopScanInternal();
         closeGatt();
@@ -468,6 +472,13 @@ public final class BleManager {
         discoveryRetries = 0;
         dataChar = null;
         insChar = null;
+        // 上一次连接留下的「刚收到帧」时间戳必须清掉：
+        // 否则重连后 2 秒内 isStreaming() 会返回 true，界面会先把旧角度当成新数据。
+        lastFrame = null;
+        lastFrameElapsedMs = 0L;
+        currentFps = 0;
+        fpsWindowStart = 0L;
+        fpsFrameCount = 0;
 
         emitState(State.CONNECTING, app.getString(com.example.tendonai.R.string.ble_state_connecting));
         // autoConnect=false：连接更快、更可控；TRANSPORT_LE 强制走 BLE
@@ -542,7 +553,23 @@ public final class BleManager {
                 // 甚至触发一次多余的重连（表现为界面上状态来回跳）。
                 if (g != gatt) return;
 
-                if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                // 非 0 状态码（133/8/62 这些）经常是「既没连上、也没报断开」：
+                // 原来只处理 CONNECTED/DISCONNECTED 两个分支，状态就永远停在
+                // CONNECTING，界面一直转圈、也不会触发重连。
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    Log.w(TAG, "GATT 连接异常 status=" + status + " newState=" + newState);
+                    stopRssiPolling();
+                    dataChar = null;
+                    insChar = null;
+                    assembler.reset();
+                    closeGatt();
+                    emitState(State.DISCONNECTED,
+                            app.getString(com.example.tendonai.R.string.ble_state_disconnected));
+                    if (!userInitiatedDisconnect) scheduleReconnect();
+                    return;
+                }
+
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
                     if (connectedAddress != null) {
                         prefs.edit().putString(PREF_LAST_ADDRESS, connectedAddress).apply();
                     }

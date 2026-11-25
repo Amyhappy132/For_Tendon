@@ -465,6 +465,10 @@ public class BandFragment extends Fragment implements BleManager.Listener {
             return;
         }
         boolean ready = ble.isReady();
+        boolean streaming = ble.isStreaming();
+        // 数据停了（I2C 掉线 / 传感器松）就别再显示上一次的角度：
+        // 第三行帧率已经会变成 "--"，第二行还留着实时的角度会自相矛盾。
+        if (!streaming) hasAngle = false;
 
         tvCalib1.setText(ready ? R.string.band_online_short : R.string.band_offline_short);
         barCalib1.setProgress(ready ? 100 : 0);
@@ -476,7 +480,6 @@ public class BandFragment extends Fragment implements BleManager.Listener {
                 ? Math.round(Math.min(1f, lastAngleDeg / 90f) * 100f) : 0);
 
         int fps = ble.getCurrentFps();
-        boolean streaming = ble.isStreaming();
         tvCalib3.setText(streaming
                 ? getString(R.string.band_fps_value_fmt, fps)
                 : getString(R.string.common_na));

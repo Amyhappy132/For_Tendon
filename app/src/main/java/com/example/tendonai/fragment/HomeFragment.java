@@ -124,7 +124,9 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
 
     @Override
     public void onMetrics(@NonNull Metrics m) {
-        if (ringAngle == null) return;
+        // 心跳/节流通知可能排在 onStop 之后才执行到主线程：此时 Fragment 已 detach，
+        // getString()/requireContext() 会抛 IllegalStateException 直接闪退。
+        if (!isAdded() || getView() == null || ringAngle == null) return;
 
         boolean online = store != null && store.isReady();
         // 「连着」和「真在收数据」是两件事：固件侧 I2C 掉线时链路还在，但不再发包。

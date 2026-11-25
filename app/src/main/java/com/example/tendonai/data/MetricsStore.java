@@ -23,7 +23,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * 并按天持久化，供「首页 / 数据」两个页面共享。
  *
  * 数据链路：
- *   ESP32-C3 → NOTIFY 56 字节帧 → BleProtocol.parse() → BleManager.onFrame
+ *   ESP32-C3 → NOTIFY 64 字节帧（v2，带 roll/pitch；兼容 56 字节 v1）
+ *            → BleProtocol.parse() → BleManager.onFrame
  *            → MetricsStore.onFrame() 累加 → Observer → 界面
  *
  * 累加维度：
@@ -46,7 +47,13 @@ public final class MetricsStore implements BleManager.Listener {
     private static final long NOTIFY_INTERVAL_MS = 200L;
     /** 有页面在看着时，每秒主动推一次快照：数据停了界面也能自己变成「中断」。 */
     private static final long HEARTBEAT_MS = 1000L;
-    private static final int PERSIST_EVERY_FRAMES = 100;
+    /**
+     * 每 500 帧（50Hz 下约 10 秒）落一次盘，另外 Activity.onStop() 还会再 flush 一次。
+     * 原来写的是 100 帧（2 秒）：SharedPreferences 每次都要重写整个 XML，
+     * 一小时 1800 次写，属于没必要的闪存磨损。代价是极端情况下（进程被系统
+     * 直接杀掉、没走 onStop）最多丢 10 秒统计，可以接受。
+     */
+    private static final int PERSIST_EVERY_FRAMES = 500;
     private static final long MAX_FRAME_GAP_MS = 200L;
     private static final int HOURS = 24;
 
