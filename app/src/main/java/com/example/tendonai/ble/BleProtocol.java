@@ -245,6 +245,11 @@ public final class BleProtocol {
             len = 0;
         }
 
+        /** 当前还攒着多少字节没凑成整帧（诊断用）。 */
+        public synchronized int buffered() {
+            return len;
+        }
+
         public synchronized void feed(byte[] chunk) {
             if (chunk == null || chunk.length == 0) return;
             if (len + chunk.length > CAP) len = 0;      // 溢出说明流已经乱了，丢掉重来

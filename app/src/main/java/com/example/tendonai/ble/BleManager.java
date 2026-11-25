@@ -11,6 +11,7 @@ import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
+import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanRecord;
@@ -135,6 +136,20 @@ public final class BleManager {
     private int discoveryRetries;
     private int reconnectAttempts;
 
+    /**
+     * CCCD 写入是否已被系统确认。
+     * 只有它为 true（或已经收到帧）才算真正订阅上 —— 不能凭"服务发现完了"就认为能收数据。
+     */
+    private boolean notifyConfirmed;
+    /** 数据停摆后已经做过的自救次数（0 未做 / 1 已重订阅 / 2 已重建连接）。 */
+    private int stallRecoveries;
+    /** 本次 GATT 连上的时刻（elapsedRealtime），用于判断「连上多久了还没订阅成功」。 */
+    private long connectedAtMs;
+    /** 连续多少次「连上但订阅不上」。用来在硬件/固件彻底不对时停止无谓重连。 */
+    private int subscribeFailStreak;
+    /** 收包计数：用来区分"根本没收到字节"和"收到字节但解析失败"。 */
+    private long recvChunks;
+
     /** true = 「添加设备」模式：只上报发现的设备，不自动连接。 */
     private volatile boolean pickerMode;
     private final java.util.Set<String> pickerSeen = java.util.Collections.synchronizedSet(
@@ -245,6 +260,14 @@ public final class BleManager {
 
     private void emitState(State s, String msg) {
         state = s;
+        // 状态机的副作用集中在这里，避免各个入口各写一遍：
+        // 连上就开始盯「有没有真的订阅上、数据有没有真的在流」，断开立刻停掉。
+        if (s == State.CONNECTED || s == State.READY) {
+            if (s == State.READY) subscribeFailStreak = 0;   // 成功一次，失败计数作废
+            startSupervisor();
+        } else if (s == State.DISCONNECTED || s == State.IDLE) {
+            stopSupervisor();
+        }
         runOnMain(() -> {
             for (Listener l : listeners) l.onStateChanged(s, msg);
         });
@@ -479,6 +502,9 @@ public final class BleManager {
         currentFps = 0;
         fpsWindowStart = 0L;
         fpsFrameCount = 0;
+        notifyConfirmed = false;
+        stallRecoveries = 0;
+        recvChunks = 0L;
 
         emitState(State.CONNECTING, app.getString(com.example.tendonai.R.string.ble_state_connecting));
         // autoConnect=false：连接更快、更可控；TRANSPORT_LE 强制走 BLE
@@ -504,6 +530,7 @@ public final class BleManager {
     @SuppressLint("MissingPermission")
     public void disconnect() {
         userInitiatedDisconnect = true;
+        subscribeFailStreak = 0;   // 用户手动断开过，下次连接重新计数
         stopScanInternal();
         stopRssiPolling();
         closeGatt();
@@ -512,6 +539,8 @@ public final class BleManager {
 
     @SuppressLint("MissingPermission")
     private void closeGatt() {
+        notifyConfirmed = false;
+        stopSupervisor();
         if (gatt != null) {
             try {
                 gatt.disconnect();
@@ -574,6 +603,7 @@ public final class BleManager {
                         prefs.edit().putString(PREF_LAST_ADDRESS, connectedAddress).apply();
                     }
                     reconnectAttempts = 0;
+                    connectedAtMs = SystemClock.elapsedRealtime();
                     emitState(State.CONNECTED, app.getString(com.example.tendonai.R.string.ble_state_connected));
 
                     // 64 字节整帧需要 MTU ≥ 67（+3 字节 ATT 头）。
@@ -621,6 +651,7 @@ public final class BleManager {
             main.post(() -> {
                 if (g != gatt) return;
                 servicesDiscoveryStarted = true;
+                Log.i(TAG, "服务发现回调 status=" + status);
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     // 少数 ROM 在刚连上 + 请求 MTU 后立刻 discovery 会返回失败，
                     // 此时直接放弃会让界面永远停在“已连接”但没有任何特征。
@@ -637,21 +668,27 @@ public final class BleManager {
                 }
                 boolean ok = bindCharacteristics(g);
                 if (!ok) {
-                    emitError(app.getString(com.example.tendonai.R.string.ble_service_missing));
+                    // 服务表里没有约定的特征：刚连上时系统偶尔给的是缓存的旧服务表，
+                    // 清掉标志重新发现一次比直接放弃靠谱（不必让用户重开 App）。
+                    if (discoveryRetries < 2) {
+                        discoveryRetries++;
+                        servicesDiscoveryStarted = false;
+                        Log.w(TAG, "未找到 DATA 特征，第 " + discoveryRetries + " 次重新发现服务");
+                        main.postDelayed(() -> {
+                            if (g == gatt && state != State.READY) startServicesDiscovery(g);
+                        }, 800L);
+                    } else {
+                        Log.w(TAG, "重新发现仍找不到 DATA 特征，放弃本次连接");
+                        emitError(app.getString(com.example.tendonai.R.string.ble_service_missing));
+                    }
                     return;
                 }
+                notifyConfirmed = false;
                 enableNotifications(g, dataChar);
-                // 服务发现完成后再要一次：部分 ROM 只在 GATT 就绪后才接受参数更新
-                requestHighPriority(g);
-                // 即使 CCCD 写入回调没来，也允许 UI 进入 READY（数据仍能到达）
-                main.postDelayed(() -> {
-                    if (state == State.CONNECTED || state == State.READY) {
-                        if (state != State.READY) {
-                            emitState(State.READY, app.getString(com.example.tendonai.R.string.ble_state_ready));
-                        }
-                        startRssiPolling();
-                    }
-                }, 800L);
+                // 这里不要再请求一次连接优先级：连着发两次参数更新会让链路在
+                // 建立初期反复重协商（日志里就是 7.5ms→15ms→15ms 连跳三次），
+                // 荣耀这类 ROM 在重协商期间容易丢通知，表现为"刚连上就没数据"。
+                scheduleSubscriptionCheck(g, 0);
             });
         }
 
@@ -659,7 +696,13 @@ public final class BleManager {
         public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
             main.post(() -> {
                 if (g != gatt) return;
-                if (status == BluetoothGatt.GATT_SUCCESS && state != State.READY) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    Log.w(TAG, "CCCD 写入失败 status=" + status);
+                    return;
+                }
+                notifyConfirmed = true;
+                Log.i(TAG, "CCCD 已确认，通知已开启");
+                if (state != State.READY) {
                     emitState(State.READY, app.getString(com.example.tendonai.R.string.ble_state_ready));
                     startRssiPolling();
                 }
@@ -701,6 +744,15 @@ public final class BleManager {
 
     private void handleIncoming(byte[] raw) {
         if (raw == null || raw.length == 0) return;
+
+        // 诊断：定期回报「收到多少个通知块 / 最近一帧多久以前」。
+        // 收到块但解析不出帧 = 协议/CRC 问题；连块都收不到 = 订阅或链路问题。
+        recvChunks++;
+        if (recvChunks % 500L == 0L) {
+            Log.i(TAG, "已收 " + recvChunks + " 个通知块，最近一帧距今 "
+                    + lastFrameAgeMs() + "ms，组装缓存 " + assembler.buffered() + " 字节");
+        }
+
         assembler.feed(raw);
         BleProtocol.ImuFrame f;
         while ((f = assembler.next()) != null) {
@@ -752,8 +804,13 @@ public final class BleManager {
     private void startServicesDiscovery(BluetoothGatt g) {
         if (servicesDiscoveryStarted || g == null) return;
         servicesDiscoveryStarted = true;
-        try { g.discoverServices(); }
-        catch (SecurityException ignored) { servicesDiscoveryStarted = false; }
+        try {
+            boolean sent = g.discoverServices();
+            Log.i(TAG, "开始发现服务 sent=" + sent);
+        } catch (SecurityException e) {
+            Log.w(TAG, "发现服务缺少权限: " + e.getMessage());
+            servicesDiscoveryStarted = false;
+        }
     }
 
     /** 找到约定的服务 / 数据特征 / 指令特征。 */
@@ -777,20 +834,149 @@ public final class BleManager {
     }
 
     @SuppressLint("MissingPermission")
-    private void enableNotifications(BluetoothGatt g, BluetoothGattCharacteristic c) {
-        if (g == null || c == null || !hasAllPermissions()) return;
+    private boolean enableNotifications(BluetoothGatt g, BluetoothGattCharacteristic c) {
+        if (g == null || c == null || !hasAllPermissions()) return false;
         try {
             g.setCharacteristicNotification(c, true);
             BluetoothGattDescriptor cccd = c.getDescriptor(BleProtocol.CCCD_UUID);
-            if (cccd == null) return;
+            if (cccd == null) {
+                Log.w(TAG, "CCCD 描述符不存在，无法开启通知");
+                return false;
+            }
 
+            boolean queued;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                // API 33+ 返回 BluetoothStatusCodes 而不是 boolean
+                int rc = g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                queued = (rc == BluetoothStatusCodes.SUCCESS);
             } else {
                 cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                g.writeDescriptor(cccd);
+                queued = g.writeDescriptor(cccd);
             }
-        } catch (SecurityException ignored) { }
+            // 返回 false 表示"队列里已有一个 GATT 操作没完成"，这次写入根本没发出去。
+            // 以前不看返回值，结果 CCCD 一直没写上，界面却显示已连接、一帧都收不到。
+            if (!queued) {
+                Log.w(TAG, "CCCD 写入被拒绝（上一个 GATT 操作未完成），稍后重试");
+                return false;
+            }
+            return true;
+        } catch (SecurityException e) {
+            Log.w(TAG, "CCCD 写入缺少权限: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 订阅确认 + 兜底重试。
+     *
+     * 原来的做法是「服务发现完等 800ms 就直接置 READY」，这在荣耀等 ROM 上会出问题：
+     * writeDescriptor 常被上一个未完成的 GATT 操作挡掉（返回 false），CCCD 根本没写进去，
+     * 界面显示"已连接"，但通知永远收不到，且没有任何重试。
+     *
+     * 现在的判定顺序：
+     *   1) CCCD 回调确认（notifyConfirmed）
+     *   2) 已经收到过帧（收到帧本身就证明订阅成功）
+     *   3) 两者都没有 → 重写 CCCD，最多 3 次；仍失败就重建整条连接
+     */
+    private void scheduleSubscriptionCheck(BluetoothGatt g, int attempt) {
+        main.postDelayed(() -> {
+            if (g != gatt || state == State.DISCONNECTED || state == State.IDLE) return;
+            if (state == State.READY) { startRssiPolling(); return; }
+
+            if (notifyConfirmed || lastFrameAgeMs() < 3000L) {
+                emitState(State.READY, app.getString(com.example.tendonai.R.string.ble_state_ready));
+                startRssiPolling();
+                return;
+            }
+
+            if (attempt >= 3) {
+                rebuildConnection("CCCD 连写 3 次仍未确认");
+                return;
+            }
+
+            Log.w(TAG, "CCCD 未确认，第 " + (attempt + 1) + " 次重写");
+            notifyConfirmed = false;
+            enableNotifications(g, dataChar);
+            scheduleSubscriptionCheck(g, attempt + 1);
+        }, attempt == 0 ? 800L : 1000L);
+    }
+
+    /**
+     * 重建整条连接。
+     *
+     * 连续重建 3 次仍然拿不到数据，说明不是偶发的 ROM 抽风（很可能是固件特征/属性不对、
+     * 或传感器彻底挂了），此时停止自动重连并把错误抛给界面 —— 无限重连只会耗电。
+     */
+    private void rebuildConnection(String why) {
+        Log.w(TAG, why + "，重建连接");
+        closeGatt();
+        emitState(State.DISCONNECTED,
+                app.getString(com.example.tendonai.R.string.ble_state_disconnected));
+
+        if (++subscribeFailStreak >= 3) {
+            Log.w(TAG, "连续 " + subscribeFailStreak + " 次失败，停止自动重连");
+            emitError(app.getString(com.example.tendonai.R.string.ble_service_missing));
+            return;
+        }
+        if (!userInitiatedDisconnect) scheduleReconnect();
+    }
+
+    /**
+     * 连接监护器：从「连上」一直盯到「真的有数据」，覆盖三种卡死点。
+     *
+     * 1) CONNECTED 之后 8 秒还没进入 READY
+     *    → 服务发现失败 / 特征绑定失败 / MTU 交换没回来（实测荣耀上偶发），
+     *      这些都是"看起来连着但没有通知"，只能重建。
+     * 2) READY 但 5 秒没有新帧 → 重写一次 CCCD（订阅丢了）
+     * 3) 再 3 秒仍无帧 → 重建连接（固件侧传感器挂了）
+     *
+     * 之前的问题是：服务发现只挂在 MTU 回调上，MTU 交换没完成就永远不发现服务；
+     * 而 bindCharacteristics 失败时只弹个错就结束，没有任何重试 —— 界面停在
+     * "未连接装置"，用户只能重开 App。
+     */
+    private final Runnable supervisorTask = new Runnable() {
+        @Override
+        public void run() {
+            if (state == State.READY) {
+                long age = lastFrameAgeMs();
+                if (age > 5000L) {
+                    if (stallRecoveries == 0) {
+                        Log.w(TAG, "READY 但 " + age + "ms 没有新帧，重写 CCCD");
+                        notifyConfirmed = false;
+                        enableNotifications(gatt, dataChar);
+                        stallRecoveries = 1;
+                    } else {
+                        stallRecoveries = 2;
+                        rebuildConnection("重订阅无效");
+                        return;
+                    }
+                } else if (age < 1500L) {
+                    stallRecoveries = 0;
+                }
+                main.postDelayed(this, 3000L);
+                return;
+            }
+
+            if (state == State.CONNECTED) {
+                long since = SystemClock.elapsedRealtime() - connectedAtMs;
+                if (since > 8000L) {
+                    rebuildConnection("连上 " + since + "ms 仍未订阅成功");
+                    return;
+                }
+                main.postDelayed(this, 2000L);
+            }
+            // IDLE / CONNECTING / DISCONNECTED：不轮询，等下一次状态变化
+        }
+    };
+
+    private void startSupervisor() {
+        main.removeCallbacks(supervisorTask);
+        stallRecoveries = 0;
+        main.postDelayed(supervisorTask, 2500L);
+    }
+
+    private void stopSupervisor() {
+        main.removeCallbacks(supervisorTask);
     }
 
     // ============================================================

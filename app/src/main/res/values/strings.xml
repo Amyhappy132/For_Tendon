@@ -171,7 +171,7 @@
     <string name="band_offline_short">离线</string>
     <string name="band_watch">手环</string>
     <string name="band_ready">设备已就绪</string>
-    <string name="band_ready_sub">数据每 5 秒回传一次，采样率 50Hz</string>
+    <string name="band_ready_sub">实时回传 · 采样率 50Hz（每 20ms 一帧）</string>
     <string name="band_stable">连续佩戴 6.4 小时 · 贴合良好</string>
     <string name="band_signal">信号强度</string>
     <string name="band_signal_value">--</string>
