@@ -173,6 +173,22 @@ static uint16_t frameCount = 0;   // monotonically increasing, wraps at 65536
 static uint32_t diagFrames = 0;   // 诊断用：这一秒发出的帧数
 static uint32_t diagI2cFail = 0;  // 诊断用：这一秒 I2C 读失败次数
 static uint32_t diagNotifyFail = 0;  // 诊断用：这一秒 notify 返回 false 的次数
+// 手机是否真的写了 CCCD 订阅通知。
+// 必须单独跟踪：NimBLE 的 notify() 在没有任何订阅者时依然返回 true
+// （内部走 ble_gatts_chr_updated，rc 恒为 0），只看返回值会误判成"发得很正常"。
+static volatile bool     subscribed = false;
+
+// 单机使用场景：同一时刻只允许一条连接。
+// 手机侧超时重连时旧链路可能还没被回收，板子会同时挂着两条；
+// notify() 只发给"订阅过的那条"（常常是已死的旧链路），手机端就永远收不到数据。
+// 在 onConnect 里记下要踢掉的 handle，回主循环再执行（回调里直接断开不安全）。
+static NimBLEServer*     gServer = nullptr;
+static volatile uint16_t kickHandle = 0xFFFF;
+
+// 连接参数迟滞检查：连上 3 秒后再看实际间隔，只在确实太慢时补一次请求
+static volatile uint16_t activeHandle = 0xFFFF;
+static bool     paramChecked = false;
+static uint32_t paramCheckAt = 0;
 static uint16_t connInterval = 0;    // 诊断用：协商到的连接间隔 (1.25ms)
 static uint16_t connMtu = 0;         // 诊断用：协商到的 MTU
 
@@ -181,15 +197,46 @@ static uint16_t connMtu = 0;         // 诊断用：协商到的 MTU
 // ============================================================
 class MyServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
-        Serial.printf("设备已连接: %s\n", connInfo.getAddress().toString().c_str());
+        // 打印"当前一共有几条连接"：
+        // 手机侧超时重连时，如果旧连接没被及时回收，板子会同时挂着两条链路，
+        // notify() 仍然只发给"订阅过的那条"（往往是已经死掉的那条），
+        // 手机端表现就是「连着但一帧都收不到」。有这个计数一眼能看出来。
+        uint8_t n = pServer->getConnectedCount();
+        Serial.printf("设备已连接: %s  当前连接数=%u\n",
+                      connInfo.getAddress().toString().c_str(), (unsigned)n);
+
+        if (n > 1) {
+            for (uint16_t h : pServer->getPeerDevices()) {
+                if (h != connInfo.getConnHandle()) {
+                    kickHandle = h;   // 回主循环里断开，避免在回调里重入协议栈
+                    Serial.printf("[CONN] 旧连接 handle=%u 将被断开\n", h);
+                }
+            }
+        }
         connMtu = connInfo.getMTU();
         connInterval = connInfo.getConnInterval();
         Serial.printf("[CONN] MTU=%u  interval=%u(%.1fms)\n",
                       connMtu, connInterval, connInterval * 1.25f);
-        pServer->updateConnParams(connInfo.getConnHandle(), 12, 16, 0, 200);
+
+        // 不在连接瞬间抢着改参数：手机连上后自己会请求一次（App 侧 HIGH 优先级），
+        // 两边同时请求会让链路在最初几秒反复重协商（7.5→15→15ms），
+        // 重协商期间的通知很容易丢。改成 3 秒后看实际间隔，太慢才补一次。
+        activeHandle  = connInfo.getConnHandle();
+        paramChecked  = false;
+        paramCheckAt  = millis() + 3000;
     }
     void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) override {
-        Serial.println("设备已断开，重新开始广播...");
+        // 打印断开原因，别只写"已断开"：
+        //   0x08 连接监督超时（空口丢了、手机以为还连着）
+        //   0x13 手机主动断开（App 关闭/重连/用户点刷新）
+        //   0x3D MIC 校验失败（加密参数没协商好，重启后第一次配常常见）
+        //   0x16 本机主动断开
+        Serial.printf("设备已断开 reason=0x%02X (%d)，重新开始广播...\n", reason, reason);
+        subscribed = false;      // 新的连接必须重新订阅，不能沿用上一次的状态
+        activeHandle = 0xFFFF;
+        paramChecked = false;
+        connMtu = 0;
+        connInterval = 0;
         NimBLEDevice::startAdvertising();
     }
     // 手机发起 ATT MTU 交换后真正生效的值在这里，onConnect 里读到的还是 23
@@ -207,6 +254,15 @@ class MyCharCallbacks : public NimBLECharacteristicCallbacks {
             calibrateReq = true;   // 下一 tick 把当前 qRel 记为中立姿态
             Serial.println("收到校准指令：将当前姿态设为关节零位");
         }
+    }
+
+    // CCCD 被写入时才会触发。subValue: 0=关闭, 1=notify, 2=indicate。
+    // 这是判断"手机到底有没有订阅上"的唯一可靠依据。
+    void onSubscribe(NimBLECharacteristic* pC, NimBLEConnInfo& connInfo,
+                     uint16_t subValue) override {
+        subscribed = (subValue & 0x01) != 0;
+        Serial.printf("[SUB] sub=%u  订阅%s（手机端订阅状态变化）\n",
+                      subValue, subscribed ? "已开启" : "已关闭");
     }
 };
 
@@ -562,6 +618,7 @@ void initBle() {
     NimBLEDevice::init("ESP32-C3");
 
     NimBLEServer* pServer = NimBLEDevice::createServer();
+    gServer = pServer;
     pServer->setCallbacks(new MyServerCallbacks());
 
     NimBLEService* pService = pServer->createService(SERVICE_UUID);
@@ -748,6 +805,28 @@ void setup() {
 
 void loop() {
     uint32_t now = millis();
+
+    // 新连接进来时发现还有旧链路：在主循环里断开，避免污染新连接的通知
+    if (kickHandle != 0xFFFF && gServer != nullptr) {
+        uint16_t h = kickHandle;
+        kickHandle = 0xFFFF;
+        gServer->disconnect(h);
+        Serial.printf("[CONN] 已断开旧连接 handle=%u\n", h);
+    }
+
+    // 连上 3 秒后检查一次实际连接间隔：手机已经按 HIGH 优先级降到 7.5~15ms 就不用管；
+    // 若还是默认的 30~50ms（部分 ROM 会忽略请求），再补一次 15~30ms 的请求。
+    if (!paramChecked && activeHandle != 0xFFFF
+            && (int32_t)(now - paramCheckAt) >= 0) {
+        paramChecked = true;
+        if (connInterval > 20) {          // 单位 1.25ms，>20 即 >25ms
+            gServer->updateConnParams(activeHandle, 12, 24, 0, 600);
+            Serial.printf("[CONN] 间隔偏大 %.1fms，主动请求 15~30ms\n", connInterval * 1.25f);
+        } else {
+            Serial.printf("[CONN] 间隔 %.1fms 已够快，不再改参数\n", connInterval * 1.25f);
+        }
+    }
+
     if (now - lastTick < TICK_INTERVAL_MS) {
         smart_virbate(now);
         delay(1);          // 让出 CPU 1ms
@@ -853,15 +932,15 @@ void loop() {
     if (now - lastDbg >= 1000) {
         lastDbg = now;
         if (diagFrames > 0) {
-            Serial.printf("[A] joint=%+6.1f  tot=%5.1f  xyz=(%+6.1f %+6.1f %+6.1f)  rOut=%+5.1f pOut=%+5.1f  cal=%d  tx=%lu  i2c=%lu  ntf=%lu  mtu=%u  itv=%.1fms\n",
+            Serial.printf("[A] joint=%+6.1f  tot=%5.1f  xyz=(%+6.1f %+6.1f %+6.1f)  rOut=%+5.1f pOut=%+5.1f  cal=%d  tx=%lu  i2c=%lu  sub=%d  mtu=%u  itv=%.1fms\n",
                           jointDeg, totalDeg, ax3, ay3, az3, rollOut, pitchOut, (int)calibrated,
                           (unsigned long)diagFrames, (unsigned long)diagI2cFail,
-                          (unsigned long)diagNotifyFail, connMtu, connInterval * 1.25f);
+                          (int)subscribed, connMtu, connInterval * 1.25f);
         } else {
             // 这一秒一帧都没发出去：此时 jointDeg 只是本 tick 的局部 0，
             // 直接打印会被误读成"角度真的是 0°"，所以显式标出来。
-            Serial.printf("[A] joint=  ----  本秒 0 帧（I2C 故障）  i2c=%lu  ntf=%lu  streak=%d  clock=%lukHz\n",
-                          (unsigned long)diagI2cFail, (unsigned long)diagNotifyFail,
+            Serial.printf("[A] joint=  ----  本秒 0 帧（I2C 故障）  i2c=%lu  streak=%d  clock=%lukHz\n",
+                          (unsigned long)diagI2cFail,
                           i2cFailStreak, (unsigned long)(i2cClockHz / 1000));
         }
         Serial.printf("[B] r0=%+6.1f p0=%+6.1f | r1=%+6.1f p1=%+6.1f | st=%d/%d\n",
