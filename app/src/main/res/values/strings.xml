@@ -363,17 +363,24 @@
     <string name="cmd_heat_off">关闭</string>
 
     <string name="cmd_vib_title">振动设置</string>
-    <string name="cmd_pulse_label">单次脉冲时长（每次震多久）</string>
+    <string name="cmd_pulse_label">单次震动时长（每次震多久）</string>
     <string name="cmd_pulse_100">100 ms</string>
     <string name="cmd_pulse_300">300 ms</string>
     <string name="cmd_pulse_500">500 ms</string>
     <string name="cmd_pulse_1000">1000 ms</string>
+    <string name="cmd_gap_label">震动间隔（两下之间停多久）</string>
+    <string name="cmd_gap_2">2 秒</string>
+    <string name="cmd_gap_3">3 秒</string>
+    <string name="cmd_gap_5">5 秒</string>
+    <string name="cmd_gap_10">10 秒</string>
     <string name="cmd_session_label">理疗时长（一共做多久）</string>
     <string name="cmd_session_once">单次</string>
     <string name="cmd_session_5">5 分</string>
     <string name="cmd_session_10">10 分</string>
     <string name="cmd_session_15">15 分</string>
-    <string name="cmd_vib_desc">会话期间每 3 秒振一次，每次长度按上面的脉冲设置；选「单次」只振一下。</string>
+    <string name="cmd_vib_desc">间隔和时长都写进装置里，App 退到后台也照这个节奏走；选「单次」只震一下。</string>
+    <string name="cmd_vib_summary_fmt">当前：每 %1$d 秒震 %2$d ms，共 %3$d 分钟</string>
+    <string name="cmd_vib_summary_once">当前：单次震 %1$d ms</string>
 
     <string name="cmd_btn_start">开始理疗</string>
     <string name="cmd_btn_stop">停止热敷与振动</string>
@@ -384,9 +391,9 @@
 
     <string name="cmd_log_title">下发记录</string>
     <string name="cmd_log_sent_calib">已发送校准指令（0x01）</string>
-    <string name="cmd_log_sent_start">已下发：热敷 %1$d°C · 脉冲 %2$d ms</string>
-    <string name="cmd_log_sent_start_off">已下发：热敷关闭 · 脉冲 %1$d ms</string>
-    <string name="cmd_log_session_fmt">会话 %1$d 分钟，每 3 秒振动一次</string>
+    <string name="cmd_log_sent_start">已下发：热敷 %1$d°C · 脉冲 %2$d ms · 间隔 %3$d s</string>
+    <string name="cmd_log_sent_start_off">已下发：热敷关闭 · 脉冲 %1$d ms · 间隔 %2$d s</string>
+    <string name="cmd_log_session_fmt">会话 %1$d 分钟，每 %2$d 秒振动一次</string>
     <string name="cmd_log_single_pulse">单次脉冲 %1$d ms</string>
     <string name="cmd_log_sent_stop">已下发停止：振动关，热敷关</string>
     <string name="cmd_log_heat_off">热敷：关闭</string>
@@ -448,7 +455,7 @@
     <string name="guide_s4_body">在「理疗」页选 38~45°C，第一次建议 38 或 40。装置没检测到温度探头时会拒绝加热，页面会直接写明原因。</string>
 
     <string name="guide_s5_title">设置振动并开始</string>
-    <string name="guide_s5_body">「单次脉冲时长」是每次震多久，「理疗时长」是一共做多久（期间每 3 秒振一次）。选好后点「开始理疗」。</string>
+    <string name="guide_s5_body">「单次震动时长」是每次震多久，「震动间隔」是两下之间停多久，「理疗时长」是一共做多久。三个参数都会写进装置，选好后点「开始理疗」。</string>
 
     <string name="guide_s6_title">看数据、按时结束</string>
     <string name="guide_s6_body">首页看实时屈伸角度与负荷评分，「数据」页看当天趋势。做完点「停止热敷与振动」，不要贴着皮肤长时间加热。</string>

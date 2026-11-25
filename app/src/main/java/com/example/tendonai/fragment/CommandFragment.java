@@ -1,5 +1,6 @@
 package com.example.tendonai.fragment;
 
+import android.content.Context;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.TextView;
@@ -16,6 +17,7 @@ import com.example.tendonai.ble.BleProtocol;
 import com.example.tendonai.data.Metrics;
 import com.example.tendonai.data.MetricsStore;
 import com.example.tendonai.data.PostureAlertPrefs;
+import com.example.tendonai.data.TherapyPrefs;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
@@ -29,10 +31,15 @@ import java.util.Locale;
  *
  * <ul>
  *   <li><b>热敷温度</b>：关闭 / 38 / 40 / 42 / 45°C，对应 0xBC 帧的 bit0/bit1 + 目标温度；</li>
- *   <li><b>单次脉冲时长</b>：100 / 300 / 500 / 1000ms，每次振动脉冲的长度；</li>
+ *   <li><b>单次震动时长</b>：100 / 300 / 500 / 1000ms，每次振动脉冲通电多久；</li>
+ *   <li><b>震动间隔</b>：2 / 3 / 5 / 10 秒，两下脉冲之间停多久（固件下限 2 秒，再短马达就变成连续通电）；</li>
  *   <li><b>理疗时长</b>：单次 / 5 / 10 / 15 分钟。选"单次"只振一下（提醒），
- *       选了分钟数则装置在整段会话里每 3 秒振一次，到点自动停。</li>
+ *       选了分钟数则装置在整段会话里每隔设定时间振一次，到点自动停。</li>
  * </ul>
+ *
+ * <p>三个振动参数都写进 0xBC 帧（[3..4] 脉冲、[5..6] 会话、[7..8] 间隔），
+ * 装置自己按这套节奏跑，App 退到后台甚至断开都不影响。选过的值存在本机
+ * （{@link TherapyPrefs}），下次打开还是上次那套。
  *
  * <p>页面顶部的"装置反馈"来自加热状态特征 ABCE（1Hz），显示的是装置实测温度和
  * 加热状态。老固件没有这个特征时显示"尚未上报"，不会假装有数据。
@@ -49,15 +56,22 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
     private static final int[] HEAT_OPTIONS = {0, 38, 40, 42, 45};
     private static final int   HEAT_DEFAULT = 2;          // 40°C
 
+    /** 单次震动时长（ms）。固件允许 50~5000，这里只放常用档。 */
     private static final int[] PULSE_OPTIONS = {100, 300, 500, 1000};
     private static final int   PULSE_DEFAULT = 1;         // 300ms
+
+    /**
+     * 震动间隔（秒）：两次脉冲之间停多久。
+     *
+     * <p>下限 2 秒是固件定的（{@code VIB_INTERVAL_MIN_MS}）：再短马达就是连着转，
+     * 几分钟就烫手。最短 2 秒 + 最长 1000ms 脉冲，占空比刚好 50%。
+     */
+    private static final int[] GAP_OPTIONS = {2, 3, 5, 10};
+    private static final int   GAP_DEFAULT = 1;           // 3 秒
 
     /** 理疗时长（秒）：0 = 只振一下。 */
     private static final int[] SESSION_OPTIONS = {0, 300, 600, 900};
     private static final int   SESSION_DEFAULT = 2;       // 10 分钟
-
-    /** 会话期间两次脉冲的间隔。 */
-    private static final int SESSION_INTERVAL_S = 3;
     /** 超过这个时间没收到状态帧，就认为装置没在上报（1Hz 正常不会超）。 */
     private static final long STATUS_STALE_MS = 3500L;
 
@@ -66,6 +80,7 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
 
     private int heatIndex = HEAT_DEFAULT;
     private int pulseIndex = PULSE_DEFAULT;
+    private int gapIndex = GAP_DEFAULT;
     private int sessionIndex = SESSION_DEFAULT;
 
     private boolean alertOn;
@@ -87,11 +102,14 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
     private TextView tvAlertDevState;
     private TextView tvAlertLive;
 
+    private TextView tvVibSummary;
+
     private TextView tvCmdLog;
     private TextView tvFrameHex;
 
     private final TextView[] heatChips = new TextView[HEAT_OPTIONS.length];
     private final TextView[] pulseChips = new TextView[PULSE_OPTIONS.length];
+    private final TextView[] gapChips = new TextView[GAP_OPTIONS.length];
     private final TextView[] sessionChips = new TextView[SESSION_OPTIONS.length];
     private final TextView[] holdChips = new TextView[PostureAlertPrefs.HOLDS.length];
     private final TextView[] degChips = new TextView[PostureAlertPrefs.THRESHOLDS.length];
@@ -125,6 +143,8 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
         tvAlertDevState = view.findViewById(R.id.tvAlertDevState);
         tvAlertLive = view.findViewById(R.id.tvAlertLive);
 
+        tvVibSummary = view.findViewById(R.id.tvVibSummary);
+
         heatChips[0] = view.findViewById(R.id.chipHeatOff);
         heatChips[1] = view.findViewById(R.id.chip38);
         heatChips[2] = view.findViewById(R.id.chip40);
@@ -135,6 +155,11 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
         pulseChips[1] = view.findViewById(R.id.chipPulse300);
         pulseChips[2] = view.findViewById(R.id.chipPulse500);
         pulseChips[3] = view.findViewById(R.id.chipPulse1000);
+
+        gapChips[0] = view.findViewById(R.id.chipGap2);
+        gapChips[1] = view.findViewById(R.id.chipGap3);
+        gapChips[2] = view.findViewById(R.id.chipGap5);
+        gapChips[3] = view.findViewById(R.id.chipGap10);
 
         sessionChips[0] = view.findViewById(R.id.chipSessOnce);
         sessionChips[1] = view.findViewById(R.id.chipSess5);
@@ -160,6 +185,10 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
             final int idx = i;
             pulseChips[i].setOnClickListener(v -> selectPulse(idx));
         }
+        for (int i = 0; i < gapChips.length; i++) {
+            final int idx = i;
+            gapChips[i].setOnClickListener(v -> selectGap(idx));
+        }
         for (int i = 0; i < sessionChips.length; i++) {
             final int idx = i;
             sessionChips[i].setOnClickListener(v -> selectSession(idx));
@@ -180,9 +209,7 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
             degChips[i].setOnClickListener(v -> selectAlertDeg(idx));
         }
 
-        selectHeat(HEAT_DEFAULT);
-        selectPulse(PULSE_DEFAULT);
-        selectSession(SESSION_DEFAULT);
+        loadTherapySettings();
         loadAlertSettings();
         updateStatus();
     }
@@ -235,18 +262,20 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
 
         final int targetC = HEAT_OPTIONS[heatIndex];
         final int pulseMs = PULSE_OPTIONS[pulseIndex];
+        final int gapSec = GAP_OPTIONS[gapIndex];
         final int sessionSec = SESSION_OPTIONS[sessionIndex];
 
         int flags = (targetC > 0) ? BleProtocol.TH_HEAT_ON : BleProtocol.TH_HEAT_OFF;
         if (sessionSec > 0) flags |= BleProtocol.TH_SESSION;
 
-        byte[] frame = BleProtocol.therapyFrame(flags, targetC, pulseMs, sessionSec,
-                sessionSec > 0 ? SESSION_INTERVAL_S : 0);
+        // 会话才需要间隔；「单次」只震一下，间隔填 0 表示不修改装置里的值。
+        final int intervalSec = sessionSec > 0 ? gapSec : 0;
+
+        byte[] frame = BleProtocol.therapyFrame(flags, targetC, pulseMs, sessionSec, intervalSec);
         showFrame(frame);
 
         boolean sent = BleManager.get(requireContext())
-                .sendTherapy(flags, targetC, pulseMs, sessionSec,
-                        sessionSec > 0 ? SESSION_INTERVAL_S : 0);
+                .sendTherapy(flags, targetC, pulseMs, sessionSec, intervalSec);
         if (!sent) {
             appendLog(getString(R.string.cmd_log_no_channel));
             toast(R.string.cmd_offline_hint);
@@ -254,10 +283,10 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
         }
 
         appendLog(targetC > 0
-                ? getString(R.string.cmd_log_sent_start, targetC, pulseMs)
-                : getString(R.string.cmd_log_sent_start_off, pulseMs));
+                ? getString(R.string.cmd_log_sent_start, targetC, pulseMs, gapSec)
+                : getString(R.string.cmd_log_sent_start_off, pulseMs, gapSec));
         if (sessionSec > 0) {
-            appendLog(getString(R.string.cmd_log_session_fmt, sessionSec / 60));
+            appendLog(getString(R.string.cmd_log_session_fmt, sessionSec / 60, gapSec));
         }
 
         // 「单次」= 只振一下。理疗设置帧已经带上了脉冲长度，这里再补一条 0xBB 脉冲。
@@ -304,19 +333,64 @@ public class CommandFragment extends Fragment implements MetricsStore.Observer {
     private void selectHeat(int index) {
         if (index < 0 || index >= HEAT_OPTIONS.length) return;
         heatIndex = index;
-        for (int i = 0; i < heatChips.length; i++) styleChip(heatChips[i], i == index);
+        persistTherapy();
+        renderTherapySelection();
     }
 
     private void selectPulse(int index) {
         if (index < 0 || index >= PULSE_OPTIONS.length) return;
         pulseIndex = index;
-        for (int i = 0; i < pulseChips.length; i++) styleChip(pulseChips[i], i == index);
+        persistTherapy();
+        renderTherapySelection();
+    }
+
+    private void selectGap(int index) {
+        if (index < 0 || index >= GAP_OPTIONS.length) return;
+        gapIndex = index;
+        persistTherapy();
+        renderTherapySelection();
     }
 
     private void selectSession(int index) {
         if (index < 0 || index >= SESSION_OPTIONS.length) return;
         sessionIndex = index;
-        for (int i = 0; i < sessionChips.length; i++) styleChip(sessionChips[i], i == index);
+        persistTherapy();
+        renderTherapySelection();
+    }
+
+    /** 从本机恢复上次用的那套参数（首装为 40°C / 300ms / 3 秒 / 10 分钟）。 */
+    private void loadTherapySettings() {
+        Context ctx = requireContext();
+        heatIndex = indexOf(HEAT_OPTIONS, TherapyPrefs.targetC(ctx), HEAT_DEFAULT);
+        pulseIndex = indexOf(PULSE_OPTIONS, TherapyPrefs.pulseMs(ctx), PULSE_DEFAULT);
+        gapIndex = indexOf(GAP_OPTIONS, TherapyPrefs.gapSec(ctx), GAP_DEFAULT);
+        sessionIndex = indexOf(SESSION_OPTIONS, TherapyPrefs.sessionSec(ctx), SESSION_DEFAULT);
+        renderTherapySelection();
+    }
+
+    private void persistTherapy() {
+        TherapyPrefs.save(requireContext(), HEAT_OPTIONS[heatIndex],
+                PULSE_OPTIONS[pulseIndex], SESSION_OPTIONS[sessionIndex], GAP_OPTIONS[gapIndex]);
+    }
+
+    private void renderTherapySelection() {
+        for (int i = 0; i < heatChips.length; i++) styleChip(heatChips[i], i == heatIndex);
+        for (int i = 0; i < pulseChips.length; i++) styleChip(pulseChips[i], i == pulseIndex);
+        for (int i = 0; i < gapChips.length; i++) styleChip(gapChips[i], i == gapIndex);
+        for (int i = 0; i < sessionChips.length; i++) styleChip(sessionChips[i], i == sessionIndex);
+        renderVibSummary();
+    }
+
+    /** 一行话把当前节奏讲清楚：每隔几秒震、每次震多久、一共做多久。 */
+    private void renderVibSummary() {
+        if (tvVibSummary == null) return;
+        final int pulseMs = PULSE_OPTIONS[pulseIndex];
+        final int gapSec = GAP_OPTIONS[gapIndex];
+        final int sessionSec = SESSION_OPTIONS[sessionIndex];
+
+        tvVibSummary.setText(sessionSec == 0
+                ? getString(R.string.cmd_vib_summary_once, pulseMs)
+                : getString(R.string.cmd_vib_summary_fmt, gapSec, pulseMs, sessionSec / 60));
     }
 
     private void styleChip(TextView v, boolean selected) {
