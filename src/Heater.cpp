@@ -73,10 +73,46 @@ void Heater::begin() {
     Serial.println("[H] 注意：当前 NTC_R0_OHM / B 值是待实测默认值，装好后用万用表核对（见 docs/HEATER.md 第 2 节）");
 
     if (!HEATER_ENABLE) {
-        Serial.println("[H] HEATER_ENABLE=false：只测温、不加热（接线确认后把它改成 true）");
+        Serial.println("[H] HEATER_ENABLE=false：只测温、不加热（总许可关闭，App 也无法开启）");
     } else {
-        Serial.printf("[H] 目标 %.1f°C，上限 %.1f°C，最大占空比 %.0f%%\n",
-                      HEATER_TARGET_C, HEATER_MAX_TEMP_C, HEATER_MAX_DUTY * 100.0f);
+        Serial.printf("[H] 目标 %.1f°C（可调 %.0f~%.0f°C），上限 %.1f°C，最大占空比 %.0f%%，上电%s\n",
+                      targetC_, HEATER_TARGET_MIN_C, HEATER_TARGET_MAX_C,
+                      HEATER_MAX_TEMP_C, HEATER_MAX_DUTY * 100.0f,
+                      enabled_ ? "自动控温" : "待 App 下达开启命令");
+    }
+}
+
+// ============================================================
+// App 运行时设定（0xBC 理疗帧）
+// ============================================================
+void Heater::setTargetC(float t) {
+    if (!isfinite(t)) return;
+    if (t < HEATER_TARGET_MIN_C) t = HEATER_TARGET_MIN_C;
+    if (t > HEATER_TARGET_MAX_C) t = HEATER_TARGET_MAX_C;
+    if (fabsf(t - targetC_) < 0.05f) return;
+
+    targetC_ = t;
+    // 目标变了，原来攒的积分是按旧目标算的，留着会冲过头
+    integral_  = 0.0f;
+    effWindowActive_ = false;
+    Serial.printf("[H] 目标温度改为 %.1f°C\n", targetC_);
+}
+
+void Heater::setEnabled(bool on) {
+    if (on && !HEATER_ENABLE) {
+        Serial.println("[H] 拒绝开启：HEATER_ENABLE=false（编译期总许可）");
+        return;
+    }
+    if (on == enabled_) return;
+
+    enabled_ = on;
+    if (on) {
+        resetPid();
+        Serial.printf("[H] 热敷开启，目标 %.1f°C\n", targetC_);
+    } else {
+        emergencyOff();
+        state_ = State::Disabled;
+        Serial.println("[H] 热敷关闭，输出已归零");
     }
 }
 
@@ -293,8 +329,8 @@ void Heater::update(uint32_t nowMs) {
         }
     }
 
-    // ---------- 未启用：只测温，不输出 ----------
-    if (!HEATER_ENABLE) {
+    // ---------- 未开启（上电默认 / App 关闭）：只测温，不输出 ----------
+    if (!enabled_) {
         float t, r; uint16_t mv;
         if (readTemperature(t, r, mv)) { tempF_ = t; rNtc_ = r; mv_ = mv; }
         state_ = State::Disabled;
@@ -385,7 +421,7 @@ void Heater::update(uint32_t nowMs) {
     // ---------- 加热无效检测 ----------
     if (INEFFECTIVE_CHECK_ENABLE && !ineffective_) {
         const bool heatingHard = duty_ >= INEFFECTIVE_MIN_DUTY;
-        if (heatingHard && tempF_ < HEATER_TARGET_C - 2.0f) {
+        if (heatingHard && tempF_ < targetC_ - 2.0f) {
             if (!effWindowActive_) {
                 effWindowActive_ = true;
                 effWindowStart_  = nowMs;
@@ -417,7 +453,7 @@ void Heater::update(uint32_t nowMs) {
 
     // ---------- PID ----------
     const float dt = CONTROL_PERIOD_MS / 1000.0f;
-    float err = HEATER_TARGET_C - tempF_;
+    float err = targetC_ - tempF_;
     if (fabsf(err) < PID_DEADBAND_C) err = 0.0f;
 
     // 软启动：限制上电初期的最大功率

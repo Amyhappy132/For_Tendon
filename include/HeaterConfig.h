@@ -83,8 +83,16 @@ static constexpr uint32_t NTC_REPROBE_MS      = 5000;   // 判定未装后，每
 // ────────────────────────────────────────────────────────────
 // 3. 控制目标与 PID
 // ────────────────────────────────────────────────────────────
-static constexpr bool   HEATER_ENABLE   = false;      // ← NTC 装好并核对过参数后再改 true
-static constexpr float  HEATER_TARGET_C = 40.0f;      // 目标温度（°C）
+// HEATER_ENABLE：加热功能的「总许可」。false 时 App 怎么点都不会加热（只测温）。
+// 默认 true，但上电后仍然不会加热 —— 还要 App 明确下发「开启热敷」，
+// 而且必须先通过 NTC 悬空自检。第一次装机建议先看 [H] 读数是否等于室温。
+static constexpr bool   HEATER_ENABLE   = true;
+static constexpr float  HEATER_TARGET_C = 40.0f;      // 默认目标温度（°C），App 可改
+// App 可设置的温度范围（运行时还会再夹一次）。上限必须低于 HEATER_MAX_TEMP_C - 5。
+static constexpr float  HEATER_TARGET_MIN_C = 30.0f;
+static constexpr float  HEATER_TARGET_MAX_C = 48.0f;
+// 上电后是否直接开始控温。false = 等 App 下令（安全默认，避免插上电就自己烧）。
+static constexpr bool   HEATER_BOOT_ENABLE = false;
 
 // 输出上限（0~1）。电源带不动、或想限制最高功率时调小。
 static constexpr float  HEATER_MAX_DUTY = 1.0f;
@@ -158,6 +166,10 @@ static constexpr uint16_t HEATER_BENCH_RAMP_MS = 500;    // 前 0.5s 线性升�
 static_assert(HEATER_TARGET_C > 0.0f, "目标温度必须 > 0");
 static_assert(HEATER_TARGET_C <= HEATER_MAX_TEMP_C - 5.0f,
               "目标温度至少要比 HEATER_MAX_TEMP_C 低 5°C，否则永远在超温边缘");
+static_assert(HEATER_TARGET_MIN_C >= 25.0f && HEATER_TARGET_MAX_C <= HEATER_MAX_TEMP_C - 5.0f,
+              "App 可设温度范围必须落在 (25, MAX-5) 内");
+static_assert(!HEATER_BOOT_ENABLE || HEATER_ENABLE,
+              "HEATER_ENABLE=false 时上电自动加热没有意义");
 static_assert(HEATER_MAX_DUTY > 0.0f && HEATER_MAX_DUTY <= 1.0f, "HEATER_MAX_DUTY 必须在 (0,1]");
 static_assert(NTC_R0_OHM > 0.0f && NTC_SERIES_OHM > 0.0f, "NTC 阻值/分压电阻必须 > 0");
 static_assert(NTC_B_VALUE > 1000.0f && NTC_B_VALUE < 10000.0f, "B 值单位是 K，常见 3435/3950");
@@ -168,5 +180,5 @@ static_assert(NTC_FLOAT_DELTA_MV > 300 && NTC_FLOAT_DELTA_MV < 3000,
 static_assert(HEATER_BENCH_DUTY > 0.0f && HEATER_BENCH_DUTY <= 0.30f,
               "台架测试占空比不得超过 30%");
 static_assert(HEATER_BENCH_MS <= 15000, "台架测试时长不得超过 15 秒");
-static_assert(!(HEATER_ENABLE && HEATER_BENCH_ENABLE),
-              "台架测试和闭环控温不能同时开：二选一，测完记得改回去");
+static_assert(!(HEATER_BOOT_ENABLE && HEATER_BENCH_ENABLE),
+              "台架测试和上电自动控温不能同时开：二选一，测完记得改回去");

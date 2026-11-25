@@ -31,11 +31,17 @@ public:
     /** 主循环每圈调用，内部按 CONTROL_PERIOD_MS 自我节流。 */
     void update(uint32_t nowMs);
 
+    /** App 下发：设置目标温度（°C）。会夹到 [HEATER_TARGET_MIN_C, HEATER_TARGET_MAX_C]。 */
+    void setTargetC(float t);
+    /** App 下发：开/关热敷。HEATER_ENABLE=false 时任何开启请求都会被拒绝。 */
+    void setEnabled(bool on);
+    bool enabled() const { return enabled_; }
+
     /** 看门狗任务调用：超过 HEATER_WATCHDOG_MS 没喂狗就强制关输出。 */
     void checkWatchdog(uint32_t nowMs);
 
     float    temperatureC() const { return tempF_; }      // 无效时返回 NAN
-    float    targetC()      const { return HEATER_TARGET_C; }
+    float    targetC()      const { return targetC_; }
     float    duty()         const { return duty_; }       // 当前实际输出 0~1
     State    state()        const { return state_; }
     const char* stateText() const;
@@ -59,6 +65,8 @@ private:
 
     State    state_        = State::Disabled;
     float    tempF_        = NAN;
+    float    targetC_      = HEATER_TARGET_C;
+    bool     enabled_      = HEATER_ENABLE && HEATER_BOOT_ENABLE;
     float    duty_         = 0.0f;
     uint16_t mv_           = 0;
     float    rNtc_         = NAN;

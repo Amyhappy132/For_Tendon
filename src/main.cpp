@@ -93,9 +93,26 @@ static const float FLEX_SIGN = 1.0f;
 // ============================================================
 
 int virpin = 3;
-uint32_t vibrationTime = 0;
+uint32_t vibrationTime = 0;     // 当前这一次脉冲的长度
 bool isvibrating = false;
 uint32_t lastvirbatetime;
+
+// 理疗会话：按固定间隔重复「脉冲」，到时间自动收尾。
+// App 里「脉冲时长」= 每次震多久，「理疗时长」= 一共做多久。
+static const uint32_t VIB_PULSE_MIN_MS    = 50;
+static const uint32_t VIB_PULSE_MAX_MS    = 5000;
+static const uint32_t VIB_SESSION_MAX_S   = 1200;    // 20 分钟硬上限
+static const uint32_t VIB_INTERVAL_MIN_MS = 2000;    // 两次脉冲至少隔 2s，别把马达连续烧
+static const uint32_t VIB_INTERVAL_MAX_MS = 60000;
+
+bool     vibSession    = false;
+uint32_t vibSessionEnd = 0;
+uint32_t vibNextPulse  = 0;
+uint16_t vibPulseMs    = 300;
+uint16_t vibIntervalMs = 3000;
+
+// 0xBC 理疗设置帧的处理要访问 gHeater（定义在后面），先声明
+void applyTherapyFrame(const std::string& f);
 
 // ============================================================
 // 解析客户端的指令帧
@@ -123,6 +140,7 @@ void resolveFrame(std::string frame){
 
     if (Rtime > VIB_MAX_MS) Rtime = VIB_MAX_MS;   // 夹住，防止马达长转
     vibrationTime = Rtime;
+    if (Rtime) vibPulseMs = (uint16_t)Rtime;      // 同时作为会话脉冲长度的默认值
 
     for(int i = 0;i<32;i++){
         if((ins >> i) & 1){
@@ -276,6 +294,8 @@ class instrumentCallbacks : public NimBLECharacteristicCallbacks {
         if (!value.empty() && (uint8_t)value[0] == 0xBB) {
             resolveFrame(value);                  //在回调中处理解析帧和指令
             Serial.println("收到帧");
+        } else if (!value.empty() && (uint8_t)value[0] == 0xBC) {
+            applyTherapyFrame(value);             // 理疗设置（温度 / 脉冲 / 会话）
         }
     }
 };
@@ -645,6 +665,77 @@ static void sendHeaterStatus() {
     pCharHeater->notify();   // 与 0xAA 帧同理：无订阅者时返回值也不可靠，不计入诊断
 }
 
+// ============================================================
+// 0xBC 理疗设置帧（16 字节，WRITE 到 INS 特征）
+//   原来的 0xBB 帧一个字节都没动，App 继续可以只发 0xBB。
+//   [0]      0xBC
+//   [1]      flags: bit0 热敷开, bit1 热敷关, bit2 开始振动会话, bit3 停止振动
+//   [2]      目标温度 °C（0 = 不修改）
+//   [3..4]   脉冲时长 ms u16 LE（0 = 不修改）
+//   [5..6]   会话时长 s  u16 LE（0 = 10 分钟）
+//   [7..8]   脉冲间隔 s  u16 LE（0 = 保持上次）
+//   [9..14]  保留
+//   [15]     CRC8 = sum[0..14] mod 256
+//
+// 为什么单独开一个帧而不是塞进 0xBB：0xBB 只剩 2 个保留字节，
+// 塞不下「温度 + 脉冲 + 会话 + 间隔」四项，硬塞会把老固件解析搞错。
+// ============================================================
+void applyTherapyFrame(const std::string& f) {
+    if (f.size() < 16) { Serial.println("[T] 帧长不足 16，忽略"); return; }
+
+    uint8_t crc = 0;
+    for (int i = 0; i < 15; i++) crc = (uint8_t)(crc + (uint8_t)f[i]);
+    if ((uint8_t)f[15] != crc) {
+        Serial.printf("[T] CRC 错误 %02X != %02X，已忽略\n", (uint8_t)f[15], crc);
+        return;
+    }
+
+    const uint8_t flags   = (uint8_t)f[1];
+    const uint8_t targetC = (uint8_t)f[2];
+    uint16_t pulseMs = 0, sessionSec = 0, intervalSec = 0;
+    memcpy(&pulseMs,     f.data() + 3, 2);
+    memcpy(&sessionSec,  f.data() + 5, 2);
+    memcpy(&intervalSec, f.data() + 7, 2);
+
+    if (pulseMs) {
+        uint32_t v = pulseMs;
+        if (v < VIB_PULSE_MIN_MS) v = VIB_PULSE_MIN_MS;
+        if (v > VIB_PULSE_MAX_MS) v = VIB_PULSE_MAX_MS;
+        vibPulseMs = (uint16_t)v;
+    }
+    if (intervalSec) {
+        uint32_t v = (uint32_t)intervalSec * 1000u;
+        if (v < VIB_INTERVAL_MIN_MS) v = VIB_INTERVAL_MIN_MS;
+        if (v > VIB_INTERVAL_MAX_MS) v = VIB_INTERVAL_MAX_MS;
+        vibIntervalMs = (uint16_t)v;
+    }
+
+    if (targetC)          gHeater.setTargetC((float)targetC);
+    if (flags & 0x01)     gHeater.setEnabled(true);
+    if (flags & 0x02)     gHeater.setEnabled(false);
+
+    const uint32_t now = millis();
+    if (flags & 0x04) {
+        uint32_t s = sessionSec ? sessionSec : 600;
+        if (s > VIB_SESSION_MAX_S) s = VIB_SESSION_MAX_S;
+        vibSession    = true;
+        vibSessionEnd = now + s * 1000u;
+        vibNextPulse  = now;            // 立刻来第一下，用户按了就有反馈
+        Serial.printf("[T] 会话开始 %lus：脉冲 %ums，间隔 %ums\n",
+                      (unsigned long)s, (unsigned)vibPulseMs, (unsigned)vibIntervalMs);
+    }
+    if (flags & 0x08) {
+        vibSession  = false;
+        isvibrating = false;
+        digitalWrite(virpin, LOW);
+        Serial.println("[T] 已停止振动");
+    }
+
+    if ((flags & 0x01) && !gHeater.ntcPresent()) {
+        Serial.println("[T] 注意：NTC 未安装/断线，热敷不会启动（状态会显示 NTC未安装）");
+    }
+}
+
 
 // ============================================================
 // 初始化 BLE
@@ -821,7 +912,22 @@ inline void unviratea(){
     digitalWrite(virpin,LOW);
 }
 void smart_virbate(uint32_t now){
-        if(isvibrating){
+    // ---------- 理疗会话调度 ----------
+    // 会话期间每隔 vibIntervalMs 起一次 vibPulseMs 的脉冲；到点自动收尾。
+    // 用有符号差值比较，millis() 回绕时也不会误判。
+    if (vibSession) {
+        if ((int32_t)(now - vibSessionEnd) >= 0) {
+            vibSession = false;
+            Serial.println("[T] 会话结束，振动已停止");
+        } else if (!isvibrating && (int32_t)(now - vibNextPulse) >= 0) {
+            vibrationTime   = vibPulseMs;
+            isvibrating     = true;
+            lastvirbatetime = now;
+            vibNextPulse    = now + vibIntervalMs;
+        }
+    }
+
+    if(isvibrating){
         vibratea();
         if((now - lastvirbatetime) > vibrationTime){
             isvibrating = false;

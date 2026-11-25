@@ -46,11 +46,13 @@ python tools/serial_watch.py COM3 10      # 抓 10 秒日志（不要用 monitor
 
 启动时串口会打印两片的 `WHO_AM_I`。只出现 `0x68` 说明远端 AD0 没接 3V3。
 
-加热模块是独立的一块，接线、参数与整定见 **`docs/HEATER.md`**。默认
-`HEATER_ENABLE = false`（只测温不加热），确认接线后再打开。
+加热模块是独立的一块，接线、参数与整定见 **`docs/HEATER.md`**。
+上电默认**不加热**（`HEATER_BOOT_ENABLE=false`），由 App 的「理疗」页下发
+`0xBC` 设置帧后才开始控温；`HEATER_ENABLE` 是编译期总许可，关掉它 App 也点不动。
 
 > 当前硬件状态：**NTC 还没装**。固件上电会做悬空自检，判定没装就报
-> `state=NTC未安装` 并拒绝加热（`temp` 显示 `----`，不会给假温度）。
+> `state=NTC未安装` 并拒绝加热（`temp` 显示 `----`，不会给假温度），
+> App 的「装置反馈」也会直接写明"未检测到温度探头"。
 > 想先验证 MOS + 加热片，用 `HeaterConfig.h` 里的 `HEATER_BENCH_ENABLE`（≤15s 定时开环）。
 
 ## 3. 角度是怎么算出来的
