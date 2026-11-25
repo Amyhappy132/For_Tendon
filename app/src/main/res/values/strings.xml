@@ -308,6 +308,7 @@
     <string name="homev2_advice_detail_fmt">已记录 %1$s，其中高负荷 %2$s，平均 %3$.0f°</string>
     <string name="homev2_conn_online">装置在线 · 实时接收</string>
     <string name="homev2_conn_offline">未连接装置</string>
+    <string name="homev2_conn_stalled">已连接 · 数据中断</string>
     <string name="homev2_rssi_fmt">%1$d dBm</string>
     <string name="homev2_frames_fmt">已接收 %1$d 帧</string>
 

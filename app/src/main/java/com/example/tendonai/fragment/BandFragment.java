@@ -23,6 +23,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
 import com.example.tendonai.R;
@@ -348,9 +349,14 @@ public class BandFragment extends Fragment implements BleManager.Listener {
         if (rssiDbm != Integer.MIN_VALUE && tvSignal != null) {
             tvSignal.setText(getString(R.string.ble_signal_value, rssiDbm));
         }
-        if (tvFps != null && ble.isReady()) {
-            tvFps.setText(getString(R.string.band_fps_value_fmt, fps));
+        if (tvFps != null) {
+            // 数据停了就别再显示最后那次算出来的帧率（那会让"卡住"看起来像"在跑"）
+            tvFps.setText(ble.isStreaming()
+                    ? getString(R.string.band_fps_value_fmt, fps)
+                    : getString(R.string.band_fps_idle));
         }
+        // RSSI 每 2 秒回调一次：正好用来把「数据是否还在流动」的最新状态刷到界面上
+        renderCalibRows();
     }
 
     @Override
@@ -411,8 +417,9 @@ public class BandFragment extends Fragment implements BleManager.Listener {
 
         // 固件 56 字节帧只包含姿态四元数与关节角、帧计数；
         // 温度/电量/佩戴时长并未上报，因此这一屏只展示真实可测的三个量。
+        boolean streaming = ble.isStreaming();
         if (tvFps != null) {
-            tvFps.setText(ready
+            tvFps.setText(streaming
                     ? getString(R.string.band_fps_value_fmt, ble.getCurrentFps())
                     : getString(R.string.band_fps_idle));
         }
@@ -422,13 +429,22 @@ public class BandFragment extends Fragment implements BleManager.Listener {
                     ? R.drawable.bg_dot_green : R.drawable.bg_dot_gray);
         }
 
+        // 断开后不能继续把上一次的角度留在「当前姿态角」里，否则看着像实时的
+        if (!streaming) hasAngle = false;
+
         String addr = ble.getConnectedAddress();
         if (ready && addr != null) {
             tvDev1Name.setText(getString(R.string.ble_device_default, addr));
             tvDev1Sub.setText(R.string.ble_status_ready);
             tvDev1Status.setText(R.string.band_status_connected);
+            tvDev1Status.setBackgroundResource(R.drawable.bg_chip_green);
+            tvDev1Status.setTextColor(ContextCompat.getColor(requireContext(), R.color.primary));
         } else if (state == BleManager.State.DISCONNECTED || state == BleManager.State.IDLE) {
+            // 之前只改了右边的小胶囊，副标题还留着「连接稳定 · 实时 50Hz」
+            tvDev1Sub.setText(R.string.ble_device_offline);
             tvDev1Status.setText(R.string.ble_device_offline);
+            tvDev1Status.setBackgroundResource(R.drawable.bg_tag_neutral);
+            tvDev1Status.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_tertiary));
         }
 
         renderCalibRows();
@@ -460,10 +476,11 @@ public class BandFragment extends Fragment implements BleManager.Listener {
                 ? Math.round(Math.min(1f, lastAngleDeg / 90f) * 100f) : 0);
 
         int fps = ble.getCurrentFps();
-        tvCalib3.setText(ready
+        boolean streaming = ble.isStreaming();
+        tvCalib3.setText(streaming
                 ? getString(R.string.band_fps_value_fmt, fps)
                 : getString(R.string.common_na));
-        barCalib3.setProgress(ready ? Math.min(100, fps * 2) : 0);
+        barCalib3.setProgress(streaming ? Math.min(100, fps * 2) : 0);
     }
 
     private String stateText(BleManager.State s) {

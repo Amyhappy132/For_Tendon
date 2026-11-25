@@ -44,6 +44,8 @@ public final class MetricsStore implements BleManager.Listener {
     private static final String PREF = "tendonai_metrics";
     private static final String PREFIX = "day:";
     private static final long NOTIFY_INTERVAL_MS = 200L;
+    /** 有页面在看着时，每秒主动推一次快照：数据停了界面也能自己变成「中断」。 */
+    private static final long HEARTBEAT_MS = 1000L;
     private static final int PERSIST_EVERY_FRAMES = 100;
     private static final long MAX_FRAME_GAP_MS = 200L;
     private static final int HOURS = 24;
@@ -126,10 +128,36 @@ public final class MetricsStore implements BleManager.Listener {
         observers.add(o);
         final Metrics m = snapshot();
         main.post(() -> o.onMetrics(m));
+        startHeartbeat();
     }
 
     public void removeObserver(Observer o) {
         observers.remove(o);
+        // 没有页面在看了就别每秒唤醒主线程
+        if (observers.isEmpty()) main.removeCallbacks(heartbeat);
+    }
+
+    /**
+     * 每秒推一次快照。
+     *
+     * 为什么需要：只有收到帧（或状态变化）时才 notify 的话，一旦 ESP32 那边
+     * I2C 掉线不再发包，界面就再也不会刷新 —— 最后一次的角度会永远停在屏幕上，
+     * 看起来像"实时数据"。有心跳，HomeFragment 才能把「连接正常但数据中断」
+     * 显示出来。
+     */
+    private final Runnable heartbeat = new Runnable() {
+        @Override
+        public void run() {
+            if (observers.isEmpty()) return;
+            Metrics m = snapshot();
+            for (Observer o : observers) o.onMetrics(m);
+            main.postDelayed(this, HEARTBEAT_MS);
+        }
+    };
+
+    private void startHeartbeat() {
+        main.removeCallbacks(heartbeat);
+        main.postDelayed(heartbeat, HEARTBEAT_MS);
     }
 
     // ============================================================
@@ -230,6 +258,11 @@ public final class MetricsStore implements BleManager.Listener {
         return BleManager.get(app).isReady();
     }
 
+    /** 连接正常且 2 秒内还有新帧；false 表示「连着但没数据」。 */
+    public boolean isStreaming() {
+        return BleManager.get(app).isStreaming();
+    }
+
     public int currentRssi() {
         return BleManager.get(app).getCurrentRssi();
     }
@@ -292,6 +325,9 @@ public final class MetricsStore implements BleManager.Listener {
     // ============================================================
 
     private Metrics snapshot() {
+        // 跨天必须在这里判一次：以前只在「收到帧」时判，App overnight 挂在后台
+        // （或第二天开机先看首页）时，昨天的累加器会被当成"今天"显示出来。
+        rolloverIfNeeded();
         if (frames <= 0) return Metrics.empty();
         float avg = (float) (sumDeg / frames);
         int fps = BleManager.get(app).getCurrentFps();

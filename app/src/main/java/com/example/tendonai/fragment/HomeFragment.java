@@ -127,22 +127,27 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
         if (ringAngle == null) return;
 
         boolean online = store != null && store.isReady();
+        // 「连着」和「真在收数据」是两件事：固件侧 I2C 掉线时链路还在，但不再发包。
+        // 这时如果继续显示最后一个角度，会被当成实时数据（用户会以为手腕还那样）。
+        boolean streaming = online && store.isStreaming();
 
         // ---- 连接状态 ----
-        dotLink.setBackgroundResource(online ? R.drawable.bg_dot_green : R.drawable.bg_dot_gray);
-        tvLinkState.setText(online ? R.string.homev2_conn_online : R.string.homev2_conn_offline);
+        dotLink.setBackgroundResource(streaming ? R.drawable.bg_dot_green : R.drawable.bg_dot_gray);
+        tvLinkState.setText(streaming ? R.string.homev2_conn_online
+                : (online ? R.string.homev2_conn_stalled : R.string.homev2_conn_offline));
         tvLinkMeta.setText(m.hasData
                 ? getString(R.string.homev2_frames_fmt, m.frames)
                 : getString(R.string.common_na));
 
-        // ---- 实时角度 ----
+        // ---- 实时角度（只有真实在收帧才认为"实时"）----
+        boolean live = streaming && m.hasData;
         float deg = m.currentDeg;
         ringAngle.setProgressCompat(
-                m.hasData ? Math.round(Math.min(1f, deg / RING_MAX_DEG) * 100f) : 0, true);
-        tvAngleValue.setText(m.hasData
+                live ? Math.round(Math.min(1f, deg / RING_MAX_DEG) * 100f) : 0, true);
+        tvAngleValue.setText(live
                 ? String.format(Locale.CHINA, "%.0f", deg)
                 : getString(R.string.common_na));
-        tvAngleTag.setText(m.hasData
+        tvAngleTag.setText(live
                 ? getString(angleTag(deg))
                 : getString(R.string.common_na));
 
@@ -175,7 +180,7 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
 
         // ---- 姿态评估（roll / pitch）----
         // 只有在线且收到 v2 帧时才下结论：离线时显示上一次的结论会误导。
-        boolean postureReady = online && m.hasData && m.hasPosture;
+        boolean postureReady = streaming && m.hasData && m.hasPosture;
         if (postureReady) {
             int level = m.postureLevel();
             int colorRes = level == Metrics.POSTURE_BAD
