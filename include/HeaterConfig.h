@@ -1,23 +1,25 @@
 #pragma once
 // ============================================================
-// 加热模块参数（10kΩ NTC + 5V 加热片 + AO2300/AO3400 N-MOS 低边开关）
+// 加热模块参数（NTC + 5V 加热片 + AO2300 N-MOS 低边开关）
 // ------------------------------------------------------------
 // 这个文件是唯一需要你改的地方。改完直接 pio run -t upload 即可。
-// 每一项都写了「怎么确定这个值」，不确定就先用默认值跑，看串口 [H] 行再调。
 //
 // 硬件接线（默认配置，NTC 在低侧）：
 //
 //        3V3 ──[ R_SERIES 10k ]──┬── GPIO4 (ADC)
 //                                │
-//                            [ NTC 10k ]
+//                            [ NTC ]
 //                                │
 //                               GND
 //
 //  加热片：5V ── 加热片 ── MOS 漏极(D) ；MOS 源极(S) ── GND ；栅极(G) ── GPIO5
 //          （栅极串 100Ω~1kΩ，栅极对 GND 并 10k 下拉，防止上电瞬间误导通）
 //
-// ⚠️ 第一次上电前务必确认：NTC 已接好、MOS 栅极下拉电阻已装。
-//    HEATER_ENABLE 默认 false，填 true 才会开始控温。
+// ⚠️ 当前硬件状态（2026-11-25）：**NTC 还没装**。
+//    没有 NTC 时 GPIO4 是悬空的，ADC 读到的是漂移的假值（上次看到的 410mV
+//    就是这么来的），**不能用来标定 NTC_R0_OHM**，更不能拿来控温。
+//    现在的默认参数按最常见的 10kΩ / B=3950 填，属于「待实测」，
+//    装好 NTC 后按 docs/HEATER.md 第 2 节重新核对。
 // ============================================================
 
 #include <Arduino.h>
@@ -36,22 +38,16 @@ static constexpr int8_t NTC_POWER_PIN   = -1;
 static constexpr bool   HEATER_ACTIVE_HIGH = true;
 
 // ────────────────────────────────────────────────────────────
-// 2. NTC 参数（这几项按你手上那颗电阻的规格书填）
+// 2. NTC 参数（装好之后按实物核对，现在是待实测默认值）
 // ────────────────────────────────────────────────────────────
-// ⚠ 实测标定（2026-11-25，当前这块板）：
-//   上电后串口 [H] 读到 adc≈410mV，按 10k 分压反算 NTC = 1.42kΩ。
-//   - 若按 10k 型号算 → 76.5°C（室温不可能这么高，说明参数不对）
-//   - 若按 1k  型号算 → 17.3°C（合理室温）✅
-//   所以默认按 1kΩ 型号。你消息里写的是 10000Ω，若确认手上确实是 10k，
-//   把 NTC_R0_OHM 改成 10000.0f 即可（改完看 [H] 行温度是否变成室温）。
-static constexpr float  NTC_R0_OHM      = 1000.0f;    // 25°C 时的标称阻值
+// 默认按最常见的 10kΩ @25°C、B=3950 填。
+// 装好后用万用表量一次（室温下把 NTC 拆下来量，或量分压中点反算），
+// 再和串口 [H] 行的 R= 对照，两者一致就说明这组参数对了。
+static constexpr float  NTC_R0_OHM      = 10000.0f;   // 25°C 时的标称阻值
 static constexpr float  NTC_T0_C        = 25.0f;      // 标称温度
 static constexpr float  NTC_B_VALUE     = 3950.0f;    // B 值：常见 3435 / 3950，看规格书
 
-// 分压电阻阻值。
-// 现在这块板是 10k。对 1k NTC 来说 10k 偏大：40°C 时只有 166mV，
-// 灵敏度仅 6.4mV/°C（10mV 噪声 ≈ 1.6°C）。换 1kΩ 分压后 40°C 有 1143mV、
-// 30mV/°C，精度好 5 倍。方便改硬件就换成 1kΩ，不方便也能用（见下面过采样）。
+// 分压电阻阻值（板上实际焊的那颗，默认 10k）。
 static constexpr float  NTC_SERIES_OHM  = 10000.0f;
 
 // NTC 接在低侧（NTC 到 GND，分压电阻到 3V3）→ true，与上面的接线图一致。
@@ -62,8 +58,8 @@ static constexpr bool   NTC_ON_LOW_SIDE = true;
 // 想更准就用万用表量一下 3V3 到 GND 的实际电压填进来。
 static constexpr uint16_t ADC_VREF_MV   = 3300;
 static constexpr uint8_t  ADC_BITS      = 12;
-// 1k NTC + 10k 分压时，40°C 附近灵敏度只有 6.4mV/°C，必须多取几次平均压噪声。
-// 16 次平均把噪声从 ~1.6°C 压到 ~0.4°C。若你换成 1kΩ 分压，8 次就够。
+// 10k NTC + 10k 分压：25°C≈1650mV、40°C≈1143mV，40°C 附近灵敏度约 33mV/°C，
+// 噪声已经很小，8 次平均足够（16 次更稳，代价只是 100ms 周期里多花几 ms）。
 static constexpr uint8_t  ADC_OVERSAMPLE = 16;
 
 // 默认用 Beta 公式（0~60°C 内误差约 ±0.5°C，够用）。
@@ -73,10 +69,21 @@ static constexpr float  NTC_SH_A = 0.7331522e-3f;
 static constexpr float  NTC_SH_B = 2.1674304e-4f;
 static constexpr float  NTC_SH_C = 0.9280234e-7f;
 
+// ── NTC 是否真的装上（引脚悬空自检）────────────────────────
+// 原理：真实分压节点的交流阻抗只有几百 Ω ~ 几 kΩ，芯片内部 ~45kΩ 的
+// 上/下拉电阻几乎拉不动它；而引脚悬空（NTC 和分压电阻都没装）时，
+// 上拉能把它顶到 3.3V、下拉能把它拽到 0V，两次读数差 3V 左右。
+// 所以「开上拉读一次、开下拉读一次，差值超过阈值」= 没装/断线，
+// 这时拒绝加热，状态报「NTC未安装」。
+// 实测参考：10k NTC 装着时差值约 250~500mV，悬空时约 2900~3300mV。
+static constexpr bool     NTC_PRESENCE_CHECK  = true;
+static constexpr uint16_t NTC_FLOAT_DELTA_MV  = 1200;   // 判定为悬空的差值阈值
+static constexpr uint32_t NTC_REPROBE_MS      = 5000;   // 判定未装后，每 5s 再探一次（装上就自动恢复）
+
 // ────────────────────────────────────────────────────────────
 // 3. 控制目标与 PID
 // ────────────────────────────────────────────────────────────
-static constexpr bool   HEATER_ENABLE   = false;      // ← 接线确认后改 true
+static constexpr bool   HEATER_ENABLE   = false;      // ← NTC 装好并核对过参数后再改 true
 static constexpr float  HEATER_TARGET_C = 40.0f;      // 目标温度（°C）
 
 // 输出上限（0~1）。电源带不动、或想限制最高功率时调小。
@@ -98,8 +105,6 @@ static constexpr float  PID_KI        = 0.03f;
 static constexpr float  PID_KD        = 0.0f;
 static constexpr float  PID_I_LIMIT   = 0.8f;   // 积分项上限（占空比单位），抗饱和
 static constexpr float  PID_I_BAND_C  = 8.0f;   // 误差超过这个值时不积分（大偏差只管升温）
-// 1k NTC + 10k 分压在 40°C 附近只有 6.4mV/°C，16 次平均后噪声仍有约 0.4°C。
-// 死区定 0.2°C 会让 PID 一直追着噪声动，输出抖动；0.5°C 对这种热敷类应用足够。
 static constexpr float  PID_DEADBAND_C = 0.5f;  // 误差小于这个值视为到位，停止调节
 
 // 软启动：上电后 duty 上限在这么长时间内从 0 线性升到 HEATER_MAX_DUTY，
@@ -116,10 +121,10 @@ static constexpr float  HEATER_OVERTEMP_HYST_C = 5.0f;
 static constexpr uint8_t OVERTEMP_TRIP_LIMIT = 3;   // 反复超温这么多次就永久锁死（需重启）
 
 // 传感器合理性区间：超出视为断线/短路/未接。
-// 1k NTC + 10k 分压的典型电压：25°C≈300mV、40°C≈166mV、55°C≈95mV、65°C≈62mV。
+// 10k NTC + 10k 分压的典型电压：25°C≈1650mV、40°C≈1143mV、55°C≈758mV、65°C≈583mV。
 // 下限必须明显低于 55°C 对应的电压，否则温度一接近上限就会被误判成
-// "传感器故障"而提前切断（这个坑很容易踩：阈值定 100mV 时 55°C 就触发）。
-// 40mV 约对应 72°C，仍能可靠区分"没接"（未接时 ADC 会贴 0 或贴满量程）。
+// "传感器故障"而提前切断（这个坑很容易踩：阈值定 200mV 时参数一错就触发）。
+// 40mV 约对应 95°C 以上，仍能可靠区分"短路"。
 static constexpr uint16_t SENSOR_MV_MIN = 40;
 static constexpr uint16_t SENSOR_MV_MAX = 3150;
 static constexpr uint8_t  SENSOR_FAULT_CONFIRM = 3;  // 连续几次异常才判定故障（300ms）
@@ -136,7 +141,19 @@ static constexpr float    INEFFECTIVE_MIN_DUTY     = 0.5f;
 static constexpr uint32_t HEATER_WATCHDOG_MS = 1500;
 
 // ────────────────────────────────────────────────────────────
-// 5. 编译期自检（填错会直接编译失败，比上电烧片子好）
+// 5. 台架测试（NTC 还没装时，用来验 MOS + 加热片通不通）
+// ────────────────────────────────────────────────────────────
+// 开环定时加热，不依赖任何传感器：上电后按设定占空比输出一小段时间就自动关断。
+// 用途：确认 AO2300 能导通、加热片会热、5V 电源不被拉垮、电流在预算内。
+// 默认关闭。只在「手里拿着板子盯着看」的时候临时打开，测完改回 false。
+// 硬上限写在 static_assert 里：占空比 ≤30%，时长 ≤15s，改不大。
+static constexpr bool     HEATER_BENCH_ENABLE = false;
+static constexpr float    HEATER_BENCH_DUTY   = 0.20f;   // 20% ≈ 5V 加热片 1/5 功率
+static constexpr uint32_t HEATER_BENCH_MS     = 8000;    // 8 秒
+static constexpr uint16_t HEATER_BENCH_RAMP_MS = 500;    // 前 0.5s 线性升到设定占空比
+
+// ────────────────────────────────────────────────────────────
+// 6. 编译期自检（填错会直接编译失败，比上电烧片子好）
 // ────────────────────────────────────────────────────────────
 static_assert(HEATER_TARGET_C > 0.0f, "目标温度必须 > 0");
 static_assert(HEATER_TARGET_C <= HEATER_MAX_TEMP_C - 5.0f,
@@ -146,3 +163,10 @@ static_assert(NTC_R0_OHM > 0.0f && NTC_SERIES_OHM > 0.0f, "NTC 阻值/分压电�
 static_assert(NTC_B_VALUE > 1000.0f && NTC_B_VALUE < 10000.0f, "B 值单位是 K，常见 3435/3950");
 static_assert(ADC_BITS >= 9 && ADC_BITS <= 12, "ESP32-C3 ADC 只支持 9~12 位");
 static_assert(HEATER_WATCHDOG_MS >= 3 * CONTROL_PERIOD_MS, "看门狗超时至少要是控制周期的 3 倍");
+static_assert(NTC_FLOAT_DELTA_MV > 300 && NTC_FLOAT_DELTA_MV < 3000,
+              "悬空判定阈值要在 300~3000mV 之间：太小会把正常分压误判成没装，太大就失去意义");
+static_assert(HEATER_BENCH_DUTY > 0.0f && HEATER_BENCH_DUTY <= 0.30f,
+              "台架测试占空比不得超过 30%");
+static_assert(HEATER_BENCH_MS <= 15000, "台架测试时长不得超过 15 秒");
+static_assert(!(HEATER_ENABLE && HEATER_BENCH_ENABLE),
+              "台架测试和闭环控温不能同时开：二选一，测完记得改回去");

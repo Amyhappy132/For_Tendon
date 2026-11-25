@@ -49,6 +49,10 @@ python tools/serial_watch.py COM3 10      # 抓 10 秒日志（不要用 monitor
 加热模块是独立的一块，接线、参数与整定见 **`docs/HEATER.md`**。默认
 `HEATER_ENABLE = false`（只测温不加热），确认接线后再打开。
 
+> 当前硬件状态：**NTC 还没装**。固件上电会做悬空自检，判定没装就报
+> `state=NTC未安装` 并拒绝加热（`temp` 显示 `----`，不会给假温度）。
+> 想先验证 MOS + 加热片，用 `HeaterConfig.h` 里的 `HEATER_BENCH_ENABLE`（≤15s 定时开环）。
+
 ## 3. 角度是怎么算出来的
 
 ```
@@ -82,7 +86,7 @@ static const float FLEX_SIGN = 1.0f;   // 屈曲读成负数就改 -1.0f
 每秒 5 行，含义见 `docs/DEBUG.md` 第 3 节。最常用的：
 
 ```
-[H] temp= 23.6  target= 40.0  duty=  0%  adc=317mV  R=  1.1k  state=关闭
+[H] temp= 24.3  target= 40.0  duty=  0%  adc=1583mV  R=  9.6k  state=关闭
 [A] joint=  -0.1  tot=  0.1  xyz=(  -0.1   -0.1   +0.0)  rOut= -0.0 pOut= -0.0  cal=1  tx=50  i2c=0  sub=1  mtu=247  itv=7.5ms
 [B] r0= -20.3 p0=  +6.3 | r1=  +3.2 p1=  +0.8 | st=732/732
 [C] a0=(-1.06 -3.35 +9.07) g0=( +0.02  +0.10  +0.01)

@@ -52,17 +52,95 @@ void Heater::begin() {
     lastSampleMs_ = bootMs_ - CONTROL_PERIOD_MS;   // 让第一次 update 立刻采样
     started_      = true;
 
+    // 上电立刻做一次悬空自检：NTC 没装时必须马上说出来，不能显示一个假温度。
+    const bool present = probeNtc();
+
     sHeater = this;
     xTaskCreate(heaterWatchdogTask, "heater_wd", 2048, nullptr, 1, nullptr);
 
     Serial.printf("[H] 加热模块初始化: PWM=GPIO%d %uHz/%ubit  NTC=GPIO%d  R0=%.0fΩ B=%.0f  Rser=%.0fΩ\n",
                   (int)HEATER_PWM_PIN, (unsigned)HEATER_PWM_FREQ_HZ, (unsigned)HEATER_PWM_RES_BITS,
                   (int)NTC_ADC_PIN, NTC_R0_OHM, NTC_B_VALUE, NTC_SERIES_OHM);
+    Serial.printf("[H] NTC 自检: 上拉=%umV 下拉=%umV 差值=%+dmV → %s\n",
+                  (unsigned)probeUpMv_, (unsigned)probeDownMv_,
+                  (int)probeUpMv_ - (int)probeDownMv_,
+                  present ? "已安装" : "未安装/断线");
+    if (!present) {
+        Serial.printf("[H] ⚠ 判定 NTC 未安装：不会加热（阈值 %umV，悬空时差值约 3V）。"
+                      "装好后 %lus 内自动重新检测，不用重启。\n",
+                      (unsigned)NTC_FLOAT_DELTA_MV, (unsigned long)(NTC_REPROBE_MS / 1000));
+    }
+    Serial.println("[H] 注意：当前 NTC_R0_OHM / B 值是待实测默认值，装好后用万用表核对（见 docs/HEATER.md 第 2 节）");
+
     if (!HEATER_ENABLE) {
         Serial.println("[H] HEATER_ENABLE=false：只测温、不加热（接线确认后把它改成 true）");
     } else {
         Serial.printf("[H] 目标 %.1f°C，上限 %.1f°C，最大占空比 %.0f%%\n",
                       HEATER_TARGET_C, HEATER_MAX_TEMP_C, HEATER_MAX_DUTY * 100.0f);
+    }
+}
+
+// ============================================================
+// NTC 悬空自检
+// ------------------------------------------------------------
+// 引脚悬空时，芯片内部 ~45kΩ 上/下拉能把电位直接拉到两条轨；
+// 真实分压节点的阻抗只有几百 Ω ~ 几 kΩ，同样的上下拉几乎拉不动。
+// 所以两次读数差值大 = 没装/断线。这不依赖 NTC 参数，也不依赖室温，
+// 因此在参数还没标定的时候也能可靠地判定"根本没装"。
+// ============================================================
+bool Heater::readMvBias(uint8_t bias, uint16_t& mv) {
+    switch (bias) {
+        case 1:  pinMode(NTC_ADC_PIN, INPUT_PULLUP);   break;
+        case 2:  pinMode(NTC_ADC_PIN, INPUT_PULLDOWN); break;
+        default: pinMode(NTC_ADC_PIN, INPUT);          break;
+    }
+    delay(2);   // 45k 对上 pF 级输入电容是即时的，2ms 只是留余量
+    uint32_t sum = 0;
+    for (uint8_t i = 0; i < 8; i++) sum += analogReadMilliVolts(NTC_ADC_PIN);
+    mv = (uint16_t)(sum / 8);
+    return true;
+}
+
+bool Heater::probeNtc() {
+    if (!NTC_PRESENCE_CHECK) {
+        sensorPresent_ = true;
+        return true;
+    }
+    readMvBias(1, probeUpMv_);
+    readMvBias(2, probeDownMv_);
+    readMvBias(0, mv_);          // 恢复悬空，并留一个原始读数给 [H] 诊断
+    pinMode(NTC_ADC_PIN, INPUT);
+
+    const int32_t delta = (int32_t)probeUpMv_ - (int32_t)probeDownMv_;
+    sensorPresent_ = (delta < (int32_t)NTC_FLOAT_DELTA_MV);
+    lastProbeMs_ = millis();
+    return sensorPresent_;
+}
+
+// ============================================================
+// 台架测试：NTC 还没装时验证 MOS + 加热片
+// ============================================================
+void Heater::runBench(uint32_t nowMs) {
+    const uint32_t el = nowMs - bootMs_;
+    if (el < HEATER_BENCH_MS) {
+        float d = HEATER_BENCH_DUTY;
+        if (HEATER_BENCH_RAMP_MS > 0 && el < HEATER_BENCH_RAMP_MS)
+            d *= (float)el / (float)HEATER_BENCH_RAMP_MS;
+        state_ = State::Bench;
+        applyDuty(d);
+        if ((uint32_t)(nowMs - benchLogMs_) >= 1000 || benchLogMs_ == 0) {
+            benchLogMs_ = nowMs;
+            Serial.printf("[H] 台架测试 %lu.%lus/%lus  duty=%.0f%%（开环，不看 NTC）\n",
+                          (unsigned long)(el / 1000), (unsigned long)((el % 1000) / 100),
+                          (unsigned long)(HEATER_BENCH_MS / 1000), d * 100.0f);
+        }
+        return;
+    }
+    if (!benchDone_) {
+        benchDone_ = true;
+        applyDuty(0.0f);
+        state_ = State::Disabled;
+        Serial.println("[H] 台架测试结束，输出已关断（要再测就复位，或改大 HEATER_BENCH_MS，上限 15s）");
     }
 }
 
@@ -168,6 +246,52 @@ void Heater::update(uint32_t nowMs) {
 
     if ((uint32_t)(nowMs - lastSampleMs_) < CONTROL_PERIOD_MS) return;
     lastSampleMs_ = nowMs;
+
+    // ---------- 台架测试（开环，不依赖 NTC） ----------
+    if (HEATER_BENCH_ENABLE && !benchDone_) {
+        runBench(nowMs);
+        return;
+    }
+
+    // ---------- NTC 悬空自检闸门 ----------
+    // 没装 NTC 时 ADC 读到的是悬空引脚的漂移值，看着像温度、其实跟温度无关。
+    // 这种情况下任何 PID 输出都是"盲加热"，所以直接判故障并拒绝输出。
+    // 每 NTC_REPROBE_MS 再探一次，用户把 NTC 焊上去后自动恢复，不用重启。
+    if (!sensorPresent_) {
+        if ((uint32_t)(nowMs - lastProbeMs_) >= NTC_REPROBE_MS) {
+            if (probeNtc()) {
+                Serial.printf("[H] NTC 已检测到（上拉=%umV 下拉=%umV），恢复测温\n",
+                              (unsigned)probeUpMv_, (unsigned)probeDownMv_);
+                probeWarned_ = false;
+            }
+        }
+        if (!sensorPresent_) {
+            tempF_ = NAN;
+            rNtc_  = NAN;
+            state_ = State::NotInstalled;
+            emergencyOff();
+            if (!probeWarned_) {
+                probeWarned_ = true;
+                Serial.printf("[H] ⚠ NTC 未安装/断线（上拉=%umV 下拉=%umV 差值=%+dmV ≥ %umV）：拒绝加热\n",
+                              (unsigned)probeUpMv_, (unsigned)probeDownMv_,
+                              (int)probeUpMv_ - (int)probeDownMv_,
+                              (unsigned)NTC_FLOAT_DELTA_MV);
+            }
+            return;
+        }
+    } else if (duty_ <= 1e-4f &&
+               (uint32_t)(nowMs - lastProbeMs_) >= NTC_REPROBE_MS) {
+        // 输出为 0 时顺便复核一次（这时探测不会干扰控温）。
+        // 运行中被拔掉 NTC 的极端情况，靠这一条 + 加热无效检测兜底。
+        if (!probeNtc()) {
+            tempF_ = NAN;
+            rNtc_  = NAN;
+            state_ = State::NotInstalled;
+            emergencyOff();
+            Serial.println("[H] ⚠ NTC 读数期间掉线（悬空自检判定未安装），已切断加热");
+            return;
+        }
+    }
 
     // ---------- 未启用：只测温，不输出 ----------
     if (!HEATER_ENABLE) {
@@ -346,6 +470,8 @@ const char* Heater::stateText() const {
         case State::SensorFault: return "传感器故障";
         case State::Ineffective:  return "加热无效";
         case State::Watchdog:     return "看门狗";
+        case State::NotInstalled: return "NTC未安装";
+        case State::Bench:        return "台架测试";
     }
     return "未知";
 }
