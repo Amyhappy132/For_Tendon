@@ -43,6 +43,9 @@ public final class MetricsStore implements BleManager.Listener {
 
         /** 加热模块状态（1Hz）。老固件没有 ABCE 特征，不会回调。 */
         default void onHeater(com.example.tendonai.ble.BleProtocol.HeaterStatus status) { }
+
+        /** 姿势提醒状态（1Hz）。老固件没有 ABCF 特征，不会回调。 */
+        default void onAlert(com.example.tendonai.ble.BleProtocol.AlertStatus status) { }
     }
 
     private static final String PREF = "tendonai_metrics";
@@ -85,6 +88,7 @@ public final class MetricsStore implements BleManager.Listener {
     private boolean dirty;
     private String dayKey;
     private volatile BleProtocol.HeaterStatus heater;
+    private volatile BleProtocol.AlertStatus alert;
 
     // ---- 当天累加器 ----
     private int frames;
@@ -177,8 +181,34 @@ public final class MetricsStore implements BleManager.Listener {
 
     @Override
     public void onStateChanged(BleManager.State state, String message) {
+        // 姿势提醒参数是固件里的运行时值，装置重启就丢。每次连上都重发一次，
+        // 这样"App 里显示已开启"和"装置真的在提醒"才不会脱节。
+        //
+        // 必须等 1 秒再发：READY 是在 DATA 的 CCCD 回调里发出的，此刻 GATT 还在
+        // 串行订阅 ABCE/ABCF（各隔 250ms），马上写 0xBD 会被"上一个操作未完成"
+        // 直接丢掉 —— 而且 writeCharacteristic 返回 false 不会抛异常，属于静默失败。
+        if (state == BleManager.State.READY) {
+            main.removeCallbacks(syncAlertTask);
+            main.postDelayed(syncAlertTask, 1000L);
+        } else {
+            // 只要不是 READY（含重连中途的 CONNECTING / CONNECTED / 重建连接），
+            // 就当作"这条连接结束了"：下次 READY 必须重新下发。
+            // 以前只认 DISCONNECTED/IDLE，内部重建连接时不经过这两个状态，
+            // 于是 synced 永远停在 true —— 装置重启后参数再也同步不回去。
+            main.removeCallbacks(syncAlertTask);
+            PostureAlertPrefs.invalidate();
+        }
         scheduleNotify();
     }
+
+    private final Runnable syncAlertTask = new Runnable() {
+        @Override
+        public void run() {
+            if (BleManager.get(app).isReady()) {
+                PostureAlertPrefs.syncIfNeeded(app);
+            }
+        }
+    };
 
     /** 加热状态：缓存一份给后进来的页面，同时推给正在看的页面。 */
     @Override
@@ -193,6 +223,22 @@ public final class MetricsStore implements BleManager.Listener {
     /** 最近一次加热状态；未收到过（或刚断开）返回 null。 */
     public BleProtocol.HeaterStatus heaterStatus() {
         return heater;
+    }
+
+    /** 姿势提醒状态：同样缓存 + 转发。 */
+    @Override
+    public void onAlertStatus(BleProtocol.AlertStatus status) {
+        alert = status;
+        PostureAlertPrefs.verify(app, status);
+        main.post(() -> {
+            if (observers.isEmpty()) return;
+            for (Observer o : observers) o.onAlert(status);
+        });
+    }
+
+    /** 最近一次姿势提醒状态；未收到过返回 null。 */
+    public BleProtocol.AlertStatus alertStatus() {
+        return alert;
     }
 
     @Override

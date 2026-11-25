@@ -49,6 +49,26 @@ import java.util.UUID;
  *   [12]     = 状态枚举（见 HeaterStatus.STATE_*）
  *   [13]     = CRC8（sum[0..12]）
  *
+ * 姿势提醒设置帧（App -> ESP32，WRITE 到 INS 特征，16 字节）
+ *   [0]      = 0xBD
+ *   [1]      = flags：bit0 开启 / bit1 关闭 / bit2 清零提醒次数
+ *   [2]      = 阈值 °（15~60，0 = 不修改）
+ *   [3]      = 持续秒数（2~60，0 = 不修改）
+ *   [4..5]   = 提醒脉冲 ms uint16 LE（200~3000，0 = 不修改）
+ *   [6..14]  = 保留
+ *   [15]     = CRC8（sum[0..14]）
+ *
+ * 姿势提醒状态帧（ESP32 -> App，NOTIFY 到 ABCF 特征，16 字节，1Hz）
+ *   [0]      = flags：bit0 已开启 / bit1 当前超限 / bit2 本次已提醒 / bit3 理疗会话中
+ *   [1]      = 阈值 °
+ *   [2]      = 持续时间设定（s）
+ *   [3]      = 本次上电以来的提醒次数
+ *   [4..5]   = 当前已持续 ms uint16 LE
+ *   [6..7]   = 提醒脉冲 ms uint16 LE
+ *   [8..11]  = 当前关节角 float32 LE
+ *   [12..14] = 保留
+ *   [15]     = CRC8（sum[0..14]）
+ *
  * 校准（App -> ESP32，WRITE 到 DATA 特征，1 字节）
  *   value[0] == 0x01  →  固件把当前 qRel 记为关节零位
  * </pre>
@@ -84,6 +104,13 @@ public final class BleProtocol {
      */
     public static final UUID HEATER_UUID =
             UUID.fromString("0000ABCE-0000-1000-8000-00805F9B34FB");
+
+    /**
+     * 姿势提醒状态特征：固件声明的 16 位短 UUID "ABCF"。
+     * 只读 + NOTIFY，1Hz 推 16 字节（开关/阈值/已持续/提醒次数/当前角度）。
+     */
+    public static final UUID ALERT_UUID =
+            UUID.fromString("0000ABCF-0000-1000-8000-00805F9B34FB");
 
     /** Client Characteristic Configuration Descriptor (0x2902)，用于开启 NOTIFY。 */
     public static final UUID CCCD_UUID =
@@ -421,6 +448,46 @@ public final class BleProtocol {
         return v < min ? min : (v > max ? max : v);
     }
 
+    // ============================================================
+    // 姿势提醒设置帧（0xBD）
+    // ============================================================
+
+    public static final int  ALERT_LEN    = 16;
+    public static final byte ALERT_HEADER = (byte) 0xBD;
+
+    public static final int AL_ON          = 0x01;
+    public static final int AL_OFF         = 0x02;
+    public static final int AL_RESET_COUNT = 0x04;
+
+    /** 与固件 AlertConfig.h 的允许范围一致，这里只做一次预夹。 */
+    public static final int ALERT_THRESHOLD_MIN = 15;
+    public static final int ALERT_THRESHOLD_MAX = 60;
+    public static final int ALERT_HOLD_MIN_S    = 2;
+    public static final int ALERT_HOLD_MAX_S    = 60;
+    public static final int ALERT_PULSE_MIN_MS  = 200;
+    public static final int ALERT_PULSE_MAX_MS  = 3000;
+
+    /**
+     * 构造 16 字节 0xBD 姿势提醒设置帧。
+     *
+     * <p>每次都是「全量下发」：阈值 / 持续 / 脉冲都带上，装置端不需要记住
+     * 「哪一项是 0 表示不修改」的上下文，App 重装后也不会继承一份旧参数。
+     */
+    public static byte[] alertFrame(boolean enabled, int thresholdDeg,
+                                    int holdSec, int pulseMs, boolean resetCount) {
+        byte[] f = new byte[ALERT_LEN];
+        f[0] = ALERT_HEADER;
+        f[1] = (byte) ((enabled ? AL_ON : AL_OFF) | (resetCount ? AL_RESET_COUNT : 0));
+        f[2] = (byte) clamp(thresholdDeg, ALERT_THRESHOLD_MIN, ALERT_THRESHOLD_MAX);
+        f[3] = (byte) clamp(holdSec, ALERT_HOLD_MIN_S, ALERT_HOLD_MAX_S);
+        putU16LE(f, 4, clamp(pulseMs, ALERT_PULSE_MIN_MS, ALERT_PULSE_MAX_MS));
+
+        int crc = 0;
+        for (int i = 0; i < 15; i++) crc = (crc + (f[i] & 0xFF)) & 0xFF;
+        f[15] = (byte) crc;
+        return f;
+    }
+
     private static void putU16LE(byte[] dst, int offset, int value) {
         dst[offset]     = (byte) (value & 0xFF);
         dst[offset + 1] = (byte) ((value >>> 8) & 0xFF);
@@ -515,6 +582,93 @@ public final class BleProtocol {
         if (uuid == null) return false;
         if (HEATER_UUID.equals(uuid)) return true;
         return uuid.toString().toLowerCase(Locale.ROOT).startsWith("0000abce-");
+    }
+
+    // ============================================================
+    // 姿势提醒状态（0xABCF，16 字节）
+    // ============================================================
+
+    public static final int AL_FLAG_ON       = 0x01;
+    public static final int AL_FLAG_HIGH     = 0x02;
+    public static final int AL_FLAG_NOTIFIED = 0x04;
+    public static final int AL_FLAG_SESSION  = 0x08;
+
+    /** 装置上报的姿势提醒状态。数值全部来自装置，App 不自己算。 */
+    public static final class AlertStatus {
+        public final boolean enabled;
+        /** 当前是否处于超限姿势（已在计时）。 */
+        public final boolean highRisk;
+        /** 本次持续里是否已经震过一次。 */
+        public final boolean notified;
+        /** 理疗振动会话进行中（此时装置不会叠加姿势提醒）。 */
+        public final boolean sessionActive;
+
+        public final int thresholdDeg;
+        public final int holdSec;
+        /** 本次上电以来的提醒次数。 */
+        public final int count;
+        public final int holdMs;
+        public final int pulseMs;
+        /** 当前关节角（°，带符号）。 */
+        public final float jointDeg;
+        public final long receivedAtMs;
+
+        AlertStatus(int flags, int thresholdDeg, int holdSec, int count,
+                    int holdMs, int pulseMs, float jointDeg) {
+            this.enabled       = (flags & AL_FLAG_ON) != 0;
+            this.highRisk      = (flags & AL_FLAG_HIGH) != 0;
+            this.notified      = (flags & AL_FLAG_NOTIFIED) != 0;
+            this.sessionActive = (flags & AL_FLAG_SESSION) != 0;
+            this.thresholdDeg  = thresholdDeg;
+            this.holdSec       = holdSec;
+            this.count         = count;
+            this.holdMs        = holdMs;
+            this.pulseMs       = pulseMs;
+            this.jointDeg      = jointDeg;
+            this.receivedAtMs  = System.currentTimeMillis();
+        }
+
+        public float holdSeconds() {
+            return holdMs / 1000f;
+        }
+
+        /** 已持续时长占设定阈值的比例（0~1）。 */
+        public float holdProgress() {
+            if (holdSec <= 0) return 0f;
+            float p = holdSeconds() / holdSec;
+            return p < 0f ? 0f : (p > 1f ? 1f : p);
+        }
+    }
+
+    /**
+     * 解析 16 字节姿势提醒状态帧。
+     * 长度 / CRC / 数值不合法返回 null（宁可不显示，也不显示错的角度）。
+     */
+    public static AlertStatus parseAlertStatus(byte[] d) {
+        if (d == null || d.length < ALERT_LEN) return null;
+
+        int crc = 0;
+        for (int i = 0; i < 15; i++) crc = (crc + (d[i] & 0xFF)) & 0xFF;
+        if ((d[15] & 0xFF) != crc) return null;
+
+        int flags = d[0] & 0xFF;
+        int th    = d[1] & 0xFF;
+        int holdS = d[2] & 0xFF;
+        int count = d[3] & 0xFF;
+        int hold  = (d[4] & 0xFF) | ((d[5] & 0xFF) << 8);
+        int pulse = (d[6] & 0xFF) | ((d[7] & 0xFF) << 8);
+        float deg = readFloatLE(d, 8);
+
+        if (!Float.isFinite(deg) || Math.abs(deg) > 180f) return null;
+        if (th > 90 || holdS > 120 || pulse > 5000) return null;
+
+        return new AlertStatus(flags, th, holdS, count, hold, pulse, deg);
+    }
+
+    public static boolean isAlertCharacteristic(UUID uuid) {
+        if (uuid == null) return false;
+        if (ALERT_UUID.equals(uuid)) return true;
+        return uuid.toString().toLowerCase(Locale.ROOT).startsWith("0000abcf-");
     }
 
     private static void putU32LE(byte[] dst, int offset, int value) {

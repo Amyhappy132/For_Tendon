@@ -346,8 +346,8 @@
     <string name="datav2_note">负荷指数 = 0.65 × 屈曲暴露占比 + 0.35 × 平均幅值 / 60°。片段断连不计入采样时长。</string>
 
     <!-- ===== 理疗设置页（原指令发送） ===== -->
-    <string name="cmd_page_title">热敷与震动</string>
-    <string name="cmd_sub">设置温度与振动节奏，一键下发到装置</string>
+    <string name="cmd_page_title">热敷与提醒</string>
+    <string name="cmd_sub">设置热敷、振动节奏与姿势提醒，一键下发到装置</string>
     <string name="cmd_status_online">装置在线</string>
     <string name="cmd_status_offline">未连接装置</string>
     <string name="cmd_offline_hint">请先到「手环连接」页完成配对</string>
@@ -402,6 +402,33 @@
 
     <string name="cmd_ms_fmt">%1$d ms</string>
 
+    <!-- ===== 姿势提醒（久弯震动） ===== -->
+    <string name="alert_title">姿势提醒</string>
+    <string name="alert_dev_wait">未上报</string>
+    <string name="alert_dev_on">已开启</string>
+    <string name="alert_dev_off">已关闭</string>
+    <string name="alert_desc">手腕弯过头并保持一段时间，装置会震一下提醒你。判断在装置里做，App 不用一直开着。</string>
+    <string name="alert_switch_label">提醒开关</string>
+    <string name="alert_off">关闭</string>
+    <string name="alert_on">开启</string>
+    <string name="alert_hold_label">持续多久提醒</string>
+    <string name="alert_hold_3">3 秒</string>
+    <string name="alert_hold_5">5 秒</string>
+    <string name="alert_hold_8">8 秒</string>
+    <string name="alert_hold_10">10 秒</string>
+    <string name="alert_threshold_label">弯曲超过</string>
+    <string name="alert_deg_20">20°</string>
+    <string name="alert_deg_30">30°</string>
+    <string name="alert_deg_40">40°</string>
+    <string name="alert_deg_45">45°</string>
+    <string name="alert_live_none">连接装置后显示实时角度与提醒次数</string>
+    <string name="alert_live_fmt">装置：%1$s · 当前 %2$.1f° · 本次上电已提醒 %3$d 次</string>
+    <string name="alert_live_high_fmt">装置：%1$s · 当前 %2$.1f°，已持续 %3$.1f 秒，到点会震一下</string>
+    <string name="alert_live_session"> · 理疗振动中，暂不叠加</string>
+    <string name="alert_saved_offline">设置已保存，连接装置后自动同步</string>
+    <string name="alert_log_sent">已下发姿势提醒：%1$s · %2$d° · %3$d 秒</string>
+    <string name="alert_log_off">已关闭姿势提醒</string>
+
     <!-- ===== 使用指导 ===== -->
     <string name="guide_title">使用指导</string>
     <string name="guide_entry">使用指导</string>
@@ -439,6 +466,9 @@
 
     <string name="guide_faq4_q">每次都要重新连接吗？</string>
     <string name="guide_faq4_a">不用。连过一次后 App 会记住设备，下次打开自动重连；也可以在「手环连接」页手动断开。</string>
+
+    <string name="guide_faq5_q">姿势提醒怎么调？</string>
+    <string name="guide_faq5_a">在「理疗」页的「姿势提醒」里选择开关、弯曲角度和持续时间。手腕超过角度并保持设定时间，装置会震一下；同一次持续只提醒一次，手臂放平后重新计时。判断在装置里做，App 退到后台也有效。</string>
 
     <string name="guide_footnote">装置检测到超温、探头异常或主程序卡死时会自己切断加热输出。软件保护不能替代硬件温控开关，长时间热敷请保持有人看护。</string>
 </resources>

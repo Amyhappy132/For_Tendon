@@ -87,6 +87,9 @@ public final class BleManager {
         /** 加热模块状态（ABCE，1Hz）。老固件没有这个特征，不会回调。 */
         default void onHeaterStatus(BleProtocol.HeaterStatus status) { }
 
+        /** 姿势提醒状态（ABCF，1Hz）。老固件没有这个特征，不会回调。 */
+        default void onAlertStatus(BleProtocol.AlertStatus status) { }
+
         /** 「添加设备」扫描模式下每发现一台 ESP32-C3 回调一次（不自动连接）。 */
         default void onDeviceFound(String name, String address, int rssiDbm) { }
     }
@@ -131,6 +134,11 @@ public final class BleManager {
     private BluetoothGattCharacteristic heaterChar;
     private boolean heaterNotifyTried;
     private volatile BleProtocol.HeaterStatus heaterStatus;
+
+    /** 姿势提醒状态特征（ABCF）。同样可选，老固件为 null。 */
+    private BluetoothGattCharacteristic alertChar;
+    private boolean alertNotifyTried;
+    private volatile BleProtocol.AlertStatus alertStatus;
 
     private volatile State state = State.IDLE;
     private volatile String connectedAddress;
@@ -303,6 +311,12 @@ public final class BleManager {
     private void emitHeaterStatus(BleProtocol.HeaterStatus s) {
         runOnMain(() -> {
             for (Listener l : listeners) l.onHeaterStatus(s);
+        });
+    }
+
+    private void emitAlertStatus(BleProtocol.AlertStatus s) {
+        runOnMain(() -> {
+            for (Listener l : listeners) l.onAlertStatus(s);
         });
     }
 
@@ -554,10 +568,13 @@ public final class BleManager {
     private void closeGatt() {
         notifyConfirmed = false;
         heaterNotifyTried = false;
+        alertNotifyTried = false;
         heaterChar = null;
+        alertChar = null;
         insChar = null;
         dataChar = null;
         heaterStatus = null;   // 断开后不让界面继续显示上一次的温度
+        alertStatus = null;
         stopSupervisor();
         if (gatt != null) {
             try {
@@ -720,6 +737,13 @@ public final class BleManager {
                 // 加热状态是第二个订阅：它的 CCCD 结果不影响主体数据是否 READY。
                 if (ch != null && BleProtocol.isHeaterCharacteristic(ch.getUuid())) {
                     Log.i(TAG, "加热状态订阅 " + (status == BluetoothGatt.GATT_SUCCESS ? "成功" : "失败 status=" + status));
+                    subscribeNextOptional(g);
+                    return;
+                }
+
+                // 姿势提醒是第三个订阅，同样不影响 READY。
+                if (ch != null && BleProtocol.isAlertCharacteristic(ch.getUuid())) {
+                    Log.i(TAG, "姿势提醒订阅 " + (status == BluetoothGatt.GATT_SUCCESS ? "成功" : "失败 status=" + status));
                     return;
                 }
 
@@ -736,14 +760,33 @@ public final class BleManager {
 
                 // 一个 GATT 连接同一时间只能有一个描述符写操作在飞，
                 // 服务发现后连着写两个 CCCD，第二个必被拒（以前就是这样丢订阅的）。
-                // 所以等数据特征的 CCCD 确认之后，再串行订阅加热状态。
-                if (heaterChar != null && !heaterNotifyTried) {
-                    heaterNotifyTried = true;
-                    main.postDelayed(() -> {
-                        if (g == gatt) enableNotifications(g, heaterChar);
-                    }, 250L);
-                }
+                // 所以等数据特征的 CCCD 确认之后，再串行订阅可选的 ABCE / ABCF。
+                subscribeNextOptional(g);
             });
+        }
+
+        /**
+         * 串行订阅可选特征（ABCE → ABCF）。
+         *
+         * <p>每确认一个才发下一个：荣耀等 ROM 上并发写描述符会被直接拒掉，
+         * 表现为"已连接但姿势提醒状态永远是 —"。
+         */
+        private void subscribeNextOptional(BluetoothGatt g) {
+            if (g == null || g != gatt) return;
+
+            if (heaterChar != null && !heaterNotifyTried) {
+                heaterNotifyTried = true;
+                main.postDelayed(() -> {
+                    if (g == gatt) enableNotifications(g, heaterChar);
+                }, 250L);
+                return;
+            }
+            if (alertChar != null && !alertNotifyTried) {
+                alertNotifyTried = true;
+                main.postDelayed(() -> {
+                    if (g == gatt) enableNotifications(g, alertChar);
+                }, 250L);
+            }
         }
 
         // API < 33
@@ -753,6 +796,8 @@ public final class BleManager {
             if (g != gatt) return;
             if (BleProtocol.isHeaterCharacteristic(c.getUuid())) {
                 handleHeaterValue(c.getValue());
+            } else if (BleProtocol.isAlertCharacteristic(c.getUuid())) {
+                handleAlertValue(c.getValue());
             } else {
                 handleIncoming(c.getValue());
             }
@@ -766,6 +811,8 @@ public final class BleManager {
             if (g != gatt) return;
             if (BleProtocol.isHeaterCharacteristic(c.getUuid())) {
                 handleHeaterValue(value);
+            } else if (BleProtocol.isAlertCharacteristic(c.getUuid())) {
+                handleAlertValue(value);
             } else {
                 handleIncoming(value);
             }
@@ -796,6 +843,17 @@ public final class BleManager {
         if (s == null) return;
         heaterStatus = s;
         emitHeaterStatus(s);
+    }
+
+    /**
+     * 姿势提醒状态帧（16 字节）。同样必须走独立特征：它的第 0 字节不是 0xAA，
+     * 混进 FrameAssembler 会被当脏数据丢掉，还会把正在拼的姿态帧切断。
+     */
+    private void handleAlertValue(byte[] raw) {
+        BleProtocol.AlertStatus s = BleProtocol.parseAlertStatus(raw);
+        if (s == null) return;
+        alertStatus = s;
+        emitAlertStatus(s);
     }
 
     private void handleIncoming(byte[] raw) {
@@ -893,6 +951,17 @@ public final class BleManager {
             for (BluetoothGattCharacteristic c : service.getCharacteristics()) {
                 if (BleProtocol.isHeaterCharacteristic(c.getUuid())) {
                     heaterChar = c;
+                    break;
+                }
+            }
+        }
+
+        // 姿势提醒状态特征：同样可选。
+        alertChar = service.getCharacteristic(BleProtocol.ALERT_UUID);
+        if (alertChar == null) {
+            for (BluetoothGattCharacteristic c : service.getCharacteristics()) {
+                if (BleProtocol.isAlertCharacteristic(c.getUuid())) {
+                    alertChar = c;
                     break;
                 }
             }
@@ -1085,21 +1154,64 @@ public final class BleManager {
         return heaterStatus;
     }
 
+    /**
+     * 下发姿势提醒设置（0xBD）：开关 / 阈值 / 持续时长 / 提醒脉冲。
+     * 返回 false 表示当前没有可写的指令特征（未连接或固件太老）。
+     */
+    public boolean sendAlert(boolean enabled, int thresholdDeg, int holdSec, int pulseMs) {
+        if (insChar == null) {
+            Log.w(TAG, "sendAlert 跳过：INS 特征为空（未连接？）");
+            return false;
+        }
+        Log.i(TAG, "下发姿势提醒 enabled=" + enabled + " 阈值=" + thresholdDeg
+                + "° 持续=" + holdSec + "s 脉冲=" + pulseMs + "ms");
+        writeTo(insChar, BleProtocol.alertFrame(enabled, thresholdDeg, holdSec, pulseMs, false));
+        return true;
+    }
+
+    /** 设备是否暴露了姿势提醒状态特征（老固件为 false）。 */
+    public boolean hasAlertChannel() {
+        return alertChar != null;
+    }
+
+    /** 最近一次姿势提醒状态；未收到过返回 null。 */
+    public BleProtocol.AlertStatus alertStatus() {
+        return alertStatus;
+    }
+
     @SuppressLint("MissingPermission")
     private void writeTo(BluetoothGattCharacteristic c, byte[] value) {
-        if (gatt == null || c == null || value == null) return;
-        if (!hasAllPermissions()) return;
+        if (gatt == null || c == null || value == null) {
+            Log.w(TAG, "writeTo 跳过：gatt/特征为空");
+            return;
+        }
+        if (!hasAllPermissions()) {
+            Log.w(TAG, "writeTo 跳过：缺少蓝牙权限");
+            return;
+        }
+        final byte head = value[0];
         main.post(() -> {
             try {
+                boolean ok;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gatt.writeCharacteristic(c, value,
-                            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                    ok = gatt.writeCharacteristic(c, value,
+                            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                            == BluetoothStatusCodes.SUCCESS;
                 } else {
                     c.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
                     c.setValue(value);
-                    gatt.writeCharacteristic(c);
+                    ok = gatt.writeCharacteristic(c);
                 }
-            } catch (SecurityException ignored) { }
+                // 返回 false 不是异常，是"队列里还有操作没完成"——静默失败最坑，
+                // 以前 0xBD 就是在这里被丢掉的（订阅 ABCE/ABCF 期间连着写）。
+                if (!ok) {
+                    Log.w(TAG, String.format("writeCharacteristic 被拒 head=0x%02X（上一个 GATT 操作未完成）", head));
+                } else {
+                    Log.i(TAG, String.format("writeCharacteristic 已排队 head=0x%02X len=%d", head, value.length));
+                }
+            } catch (SecurityException e) {
+                Log.w(TAG, "writeCharacteristic 缺少权限: " + e.getMessage());
+            }
         });
     }
 
