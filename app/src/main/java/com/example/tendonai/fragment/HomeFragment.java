@@ -143,9 +143,17 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
         dotLink.setBackgroundResource(streaming ? R.drawable.bg_dot_green : R.drawable.bg_dot_gray);
         tvLinkState.setText(streaming ? R.string.homev2_conn_online
                 : (online ? R.string.homev2_conn_stalled : R.string.homev2_conn_offline));
-        tvLinkMeta.setText(m.hasData
-                ? getString(R.string.homev2_frames_fmt, m.frames)
-                : getString(R.string.common_na));
+        // 没连上时，右侧不再挂一个没意义的 "--"：写成「去连接」并把颜色提到主色，
+        // 让这一行看起来就是个能点的入口（点了会切到「手环连接」并直接开搜索页）。
+        if (online) {
+            tvLinkMeta.setText(m.hasData
+                    ? getString(R.string.homev2_frames_fmt, m.frames)
+                    : getString(R.string.common_na));
+            tvLinkMeta.setTextColor(ContextCompat.getColor(requireContext(), R.color.text_tertiary));
+        } else {
+            tvLinkMeta.setText(R.string.home_link_go);
+            tvLinkMeta.setTextColor(ContextCompat.getColor(requireContext(), R.color.primary));
+        }
 
         // ---- 实时角度（只有真实在收帧才认为"实时"）----
         boolean live = streaming && m.hasData;

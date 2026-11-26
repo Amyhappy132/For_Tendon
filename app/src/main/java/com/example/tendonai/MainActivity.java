@@ -29,6 +29,9 @@ public class MainActivity extends AppCompatActivity {
     private BottomNavigationView bottomNav;
     private int currentTab = R.id.nav_home;
 
+    /** 下一次创建「手环连接」页时，是否直接弹出「搜索附近设备」。 */
+    private boolean openPickerOnBand;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -82,8 +85,16 @@ public class MainActivity extends AppCompatActivity {
         outState.putInt("currentTab", currentTab);
     }
 
-    /** 供首页点「未连接」时跳到手环页。 */
-    public void openBandTab() {        if (bottomNav != null) {
+    /**
+     * 首页点「未连接装置」时跳到手环页。
+     *
+     * <p>没连上装置就直接把手环页的「搜索附近设备」一起打开——用户点这一行
+     * 想干的就是"把装置连上"，落到一个还要再找按钮的页面上等于白跳一次。
+     * 已经连上就只切页面（那边可以直接断开 / 忘记）。
+     */
+    public void openBandTab() {
+        openPickerOnBand = !BleManager.get(this).isReady();
+        if (bottomNav != null) {
             bottomNav.setSelectedItemId(R.id.nav_band);
         }
     }
@@ -98,7 +109,8 @@ public class MainActivity extends AppCompatActivity {
         } else if (itemId == R.id.nav_command) {
             fragment = new CommandFragment();
         } else if (itemId == R.id.nav_band) {
-            fragment = new BandFragment();
+            fragment = BandFragment.newInstance(openPickerOnBand);
+            openPickerOnBand = false;
         } else if (itemId == R.id.nav_data) {
             fragment = new DataFragment();
         } else {

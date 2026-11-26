@@ -82,6 +82,27 @@ public class BandFragment extends Fragment implements BleManager.Listener {
     /** 每个 Fragment 实例只自动发起一次连接流程，避免权限弹窗/扫描被重复触发。 */
     private boolean autoConnectDone;
 
+    /**
+     * 从首页「未连接装置」点进来：进页面直接打开「搜索附近设备」，
+     * 而不是静默扫描等它自己连上。
+     *
+     * <p>权限 / 蓝牙开关没打开时会保持为 true，等用户授权回来后继续补开，
+     * 不会出现"授权完了却什么都没发生"。
+     */
+    private boolean wantPickerOnEnter;
+
+    private static final String ARG_OPEN_PICKER = "arg_open_picker";
+
+    public static BandFragment newInstance(boolean openPicker) {
+        BandFragment f = new BandFragment();
+        if (openPicker) {
+            Bundle args = new Bundle();
+            args.putBoolean(ARG_OPEN_PICKER, true);
+            f.setArguments(args);
+        }
+        return f;
+    }
+
     /** 雷达扇形旋转动画（每个 View 各自持有实例，不能共用同一个 Animation）。 */
     private RotateAnimation mainRadarAnimation;
 
@@ -101,8 +122,11 @@ public class BandFragment extends Fragment implements BleManager.Listener {
                     if (!Boolean.TRUE.equals(e.getValue())) { granted = false; break; }
                 }
                 if (granted) {
-                    checkBluetoothThenScan();
+                    // 从首页「去连接」进来的，授权完要继续把装置列表打开
+                    if (wantPickerOnEnter) addDevice();
+                    else checkBluetoothThenScan();
                 } else {
+                    wantPickerOnEnter = false;
                     toast(R.string.ble_need_permission);
                     renderState(BleManager.State.IDLE, getString(R.string.ble_state_idle));
                 }
@@ -111,8 +135,12 @@ public class BandFragment extends Fragment implements BleManager.Listener {
     private final ActivityResultLauncher<Intent> enableBtLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
                 if (ble == null || !isAdded()) return;
-                if (ble.isBluetoothEnabled()) checkBluetoothThenScan();
-                else toast(R.string.ble_enable_bluetooth);
+                if (ble.isBluetoothEnabled()) {
+                    if (wantPickerOnEnter) addDevice();
+                    else checkBluetoothThenScan();
+                } else {
+                    toast(R.string.ble_enable_bluetooth);
+                }
             });
 
     // ============================================================
@@ -123,6 +151,8 @@ public class BandFragment extends Fragment implements BleManager.Listener {
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         ble = BleManager.get(requireContext());
+        Bundle args = getArguments();
+        wantPickerOnEnter = args != null && args.getBoolean(ARG_OPEN_PICKER, false);
     }
 
     @Override
@@ -169,8 +199,14 @@ public class BandFragment extends Fragment implements BleManager.Listener {
     @Override
     public void onResume() {
         super.onResume();
-        if (ble != null && !autoConnectDone && !ble.isReady() && isAdded()) {
-            autoConnectDone = true;
+        if (ble == null || autoConnectDone || ble.isReady() || !isAdded()) return;
+        autoConnectDone = true;
+
+        if (wantPickerOnEnter) {
+            // 从首页点「去连接」进来的：直接把装置列表摆出来让他挑，
+            // 不再走"静默扫描 → 自己连上"那条路（用户看不见发生了什么）。
+            addDevice();
+        } else {
             ensureConnection();
         }
     }
@@ -279,6 +315,7 @@ public class BandFragment extends Fragment implements BleManager.Listener {
         if (!ble.isLocationServiceOn()) { toast(R.string.ble_need_location); return; }
 
         if (picker == null) picker = new AlertDevicePicker();
+        wantPickerOnEnter = false;
         picker.show();
         ble.startScanForDevices();
     }

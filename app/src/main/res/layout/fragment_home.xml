@@ -71,18 +71,18 @@
             android:textColor="@color/text_secondary"
             android:textSize="@dimen/text_body_sm" />
 
-        <!-- ===== 连接状态 ===== -->
+        <!-- ===== 连接状态（整行可点：未连接时跳到「手环连接」去添加设备） ===== -->
         <LinearLayout
             android:id="@+id/cardLink"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_16"
-            android:background="@drawable/bg_card_white"
+            android:background="@drawable/bg_card_clickable"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="@dimen/space_16"
             android:paddingTop="@dimen/space_12"
-            android:paddingEnd="@dimen/space_16"
+            android:paddingEnd="@dimen/space_12"
             android:paddingBottom="@dimen/space_12">
 
             <View
@@ -108,6 +108,15 @@
                 android:text="@string/common_na"
                 android:textColor="@color/text_tertiary"
                 android:textSize="@dimen/text_micro" />
+
+            <ImageView
+                android:id="@+id/ivLinkChevron"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_marginStart="@dimen/space_4"
+                android:contentDescription="@string/home_link_go"
+                android:src="@drawable/ic_chevron_right"
+                app:tint="@color/text_tertiary" />
         </LinearLayout>
 
         <!-- ===== 实时姿态 ===== -->

@@ -507,4 +507,10 @@
     <string name="guide_faq5_a">在「理疗」页的「姿势提醒」里选择开关、弯曲角度和持续时间。手腕超过角度并保持设定时间，装置会震一下；同一次持续只提醒一次，手臂放平后重新计时。判断在装置里做，App 退到后台也有效。</string>
 
     <string name="guide_footnote">装置检测到超温、探头异常或主程序卡死时会自己切断加热输出。软件保护不能替代硬件温控开关，长时间热敷请保持有人看护。</string>
+
+    <string name="guide_enter_hint">连接装置、开始理疗，都在主页的四个页面里</string>
+    <string name="guide_enter_home">点我进入主页</string>
+
+    <!-- ===== 首页连接卡 ===== -->
+    <string name="home_link_go">去连接</string>
 </resources>
