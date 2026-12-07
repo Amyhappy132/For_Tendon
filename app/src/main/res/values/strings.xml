@@ -513,4 +513,65 @@
 
     <!-- ===== 首页连接卡 ===== -->
     <string name="home_link_go">去连接</string>
+
+    <!-- ===== 咨询页（登录 + AI / 人工，同一会话） ===== -->
+    <string name="nav_consult">咨询</string>
+    <string name="consult_title">咨询</string>
+    <string name="consult_subtitle">AI 与人工在同一条对话里，随时切换</string>
+
+    <string name="consult_login_card_title">登录后开始咨询</string>
+    <string name="consult_login_card_consent">登录即表示你同意将本机康复数据上传至云端数据库，用于生成咨询建议与人工问诊归档。你可以随时退出登录。</string>
+    <string name="consult_login_action">登录并同意</string>
+    <string name="consult_account_fmt">已登录：%1$s</string>
+    <string name="consult_consent_fmt">已授权上传 · %1$s</string>
+    <string name="consult_logout">退出</string>
+
+    <string name="consult_tab_ai">AI 咨询</string>
+    <string name="consult_tab_human">人工问诊</string>
+    <string name="consult_hint_ai">AI 基于本机监测数据回答，仅供参考</string>
+    <string name="consult_hint_human">人工顾问回复，消息先保存在本机</string>
+    <string name="consult_transfer">转人工 ›</string>
+    <string name="consult_cloud_offline">云端未接入 · 消息仅保存在本机</string>
+    <string name="consult_cloud_auth">已授权上传 · 云端服务待接入</string>
+
+    <string name="consult_quick1">今天负荷怎么样？</string>
+    <string name="consult_quick2">我该怎么调整训练？</string>
+    <string name="consult_quick3">手腕疼怎么办？</string>
+    <string name="consult_input_hint_ai">问 AI 关于手腕负荷、姿态或训练…</string>
+    <string name="consult_input_hint_human">描述症状或问题，发给人工顾问…</string>
+    <string name="consult_send">发送</string>
+
+    <string name="consult_login_title">登录咨询</string>
+    <string name="consult_account_hint">手机号 / 账号</string>
+    <string name="consult_password_hint">密码</string>
+    <string name="consult_agree_label">我已阅读并同意《数据上传与隐私说明》</string>
+    <string name="consult_login_note">云端认证尚未接入，当前为本地登录态；勾选同意后才会保存上传授权。</string>
+    <string name="consult_cancel">取消</string>
+    <string name="consult_login_agree">登录并同意</string>
+    <string name="consult_err_account">请输入手机号或账号</string>
+    <string name="consult_err_password">请输入密码</string>
+    <string name="consult_err_consent">需要先同意数据上传说明</string>
+    <string name="consult_err_empty">请输入咨询内容</string>
+    <string name="consult_login_ok">已登录并记录上传授权，可以开始咨询</string>
+    <string name="consult_logout_ok">已退出登录，本地对话已保留</string>
+
+    <string name="consult_sys_welcome">登录后即可咨询。AI 与人工在同一条对话里，切换后上下文不会丢。</string>
+    <string name="consult_sys_transfer">已转接人工，之前的对话会一并带上。</string>
+    <string name="consult_sys_human_queued">消息已在本机暂存；接入人工服务后会自动发出。</string>
+
+    <string name="consult_ai_prefix">【本地智能建议】</string>
+    <string name="consult_ai_no_data">本机还没有监测数据。连上手环并采集一段时间后，我再根据真实数据给建议。</string>
+    <string name="consult_ai_pain">疼痛明显或持续加重时先减少用力、局部冷敷，并尽快转人工由医生判断。</string>
+    <string name="consult_ai_train">训练安排要看今天的负荷：负荷偏高时先休息和牵伸，负荷低时再循序渐进增加组数。</string>
+    <string name="consult_ai_metric_fmt">今日负荷指数 %1$d，平均关节角 %2$d°。</string>
+    <string name="consult_ai_low">负荷处于低位，保持每小时起身活动与手腕放松即可。</string>
+    <string name="consult_ai_mid">有轻度屈曲累积，工作 40 分钟后做 10 次腕部背伸牵伸。</string>
+    <string name="consult_ai_high">高负荷时间偏多，建议冷敷并减少持续屈曲动作。</string>
+    <string name="consult_ai_over">过度屈曲时间较长，建议立即休息并考虑佩戴支具。</string>
+    <string name="consult_ai_disclaimer">以上仅供参考，不能替代医生诊断；如疼痛加重请转人工。</string>
+
+    <string name="consult_sender_me">我</string>
+    <string name="consult_sender_ai">AI 助手</string>
+    <string name="consult_sender_human">人工顾问</string>
+    <string name="consult_sender_system">系统</string>
 </resources>

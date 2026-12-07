@@ -1,5 +1,6 @@
 <resources>
     <!-- Spacing scale -->
+    <dimen name="space_2">2dp</dimen>
     <dimen name="space_4">4dp</dimen>
     <dimen name="space_6">6dp</dimen>
     <dimen name="space_8">8dp</dimen>

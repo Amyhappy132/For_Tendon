@@ -9,17 +9,17 @@ import com.example.tendonai.ble.BleManager;
 import com.example.tendonai.data.MetricsStore;
 import com.example.tendonai.fragment.BandFragment;
 import com.example.tendonai.fragment.CommandFragment;
-import com.example.tendonai.fragment.DataFragment;
+import com.example.tendonai.fragment.ConsultFragment;
 import com.example.tendonai.fragment.HomeFragment;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 /**
  * 4 个 Tab 的宿主 Activity。
  *
- * 导航顺序：首页 / 指令发送 / 手环连接 / 数据
+ * 导航顺序：首页 / 理疗 / 手环连接 / 咨询
  *   - 原来的「我的」已移除；
- *   - 「数据」移到最右（第 4 位）；
- *   - 原来的第 2 位改成「指令发送」。
+ *   - 原第 4 位「数据」已改成「咨询」（登录 + AI / 人工同一会话）；
+ *   - 原来的第 2 位改成「指令发送」（现为「理疗」）。
  *
  * 这里只负责切页面 + 把 MetricsStore 挂到 BLE 上，
  * 业务数据全部由各 Fragment 从 MetricsStore 取。
@@ -111,8 +111,8 @@ public class MainActivity extends AppCompatActivity {
         } else if (itemId == R.id.nav_band) {
             fragment = BandFragment.newInstance(openPickerOnBand);
             openPickerOnBand = false;
-        } else if (itemId == R.id.nav_data) {
-            fragment = new DataFragment();
+        } else if (itemId == R.id.nav_consult) {
+            fragment = new ConsultFragment();
         } else {
             return false;
         }
