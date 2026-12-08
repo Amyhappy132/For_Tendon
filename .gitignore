@@ -20,6 +20,10 @@ local.properties
 *.log
 dist/share/server.log
 
+# ---------- agent 模块：只留源码，不提交编译产物与打包备份 ----------
+agent/java-native/lib/
+agent/java-native*.zip
+
 # ---------- PlatformIO 构建缓存（项目内那份旧固件副本）----------
 esp32/.pio/
 

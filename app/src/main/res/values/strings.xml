@@ -528,11 +528,13 @@
 
     <string name="consult_tab_ai">AI 咨询</string>
     <string name="consult_tab_human">人工问诊</string>
-    <string name="consult_hint_ai">AI 基于本机监测数据回答，仅供参考</string>
+    <string name="consult_hint_ai">本地导诊 Agent 结合本机监测数据回答，仅供参考</string>
     <string name="consult_hint_human">人工顾问回复，消息先保存在本机</string>
     <string name="consult_transfer">转人工 ›</string>
     <string name="consult_cloud_offline">云端未接入 · 消息仅保存在本机</string>
     <string name="consult_cloud_auth">已授权上传 · 云端服务待接入</string>
+    <string name="consult_agent_status_guest">本地导诊 Agent 已就绪 · 登录后可咨询</string>
+    <string name="consult_agent_status_auth">本地导诊 Agent 已就绪 · 云端未接入</string>
 
     <string name="consult_quick1">今天负荷怎么样？</string>
     <string name="consult_quick2">我该怎么调整训练？</string>
@@ -560,6 +562,8 @@
     <string name="consult_sys_human_queued">消息已在本机暂存；接入人工服务后会自动发出。</string>
 
     <string name="consult_ai_prefix">【本地智能建议】</string>
+    <string name="consult_ai_agent_prefix">【本地导诊 Agent】</string>
+    <string name="consult_ai_error">本地导诊服务暂时不可用，请稍后重试或转人工。</string>
     <string name="consult_ai_no_data">本机还没有监测数据。连上手环并采集一段时间后，我再根据真实数据给建议。</string>
     <string name="consult_ai_pain">疼痛明显或持续加重时先减少用力、局部冷敷，并尽快转人工由医生判断。</string>
     <string name="consult_ai_train">训练安排要看今天的负荷：负荷偏高时先休息和牵伸，负荷低时再循序渐进增加组数。</string>

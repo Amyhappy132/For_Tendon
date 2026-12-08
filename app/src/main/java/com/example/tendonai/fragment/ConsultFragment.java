@@ -104,6 +104,7 @@ public class ConsultFragment extends Fragment {
 
         view.findViewById(R.id.btnLogin).setOnClickListener(v -> showLoginDialog());
         view.findViewById(R.id.btnLogout).setOnClickListener(v -> {
+            ConsultCloud.resetAgentMemory(requireContext(), session.user());
             session.logout();
             refreshLoginUi();
             toast(R.string.consult_logout_ok);
@@ -186,7 +187,7 @@ public class ConsultFragment extends Fragment {
             tvConsentState.setText(getString(R.string.consult_consent_fmt,
                     timeText(session.consentAt())));
         }
-        tvCloudStatus.setText(ConsultCloud.syncStatusRes(session));
+        tvCloudStatus.setText(ConsultCloud.syncStatusRes(requireContext(), session));
     }
 
     // ============================================================
