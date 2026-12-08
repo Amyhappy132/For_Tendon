@@ -1,0 +1,581 @@
+<resources>
+    <string name="app_name">腱鞘炎 APP</string>
+
+    <!-- Bottom navigation -->
+    <string name="nav_home">首页</string>
+    <string name="nav_data">数据</string>
+    <string name="nav_plan">方案</string>
+    <string name="nav_profile">我的</string>
+
+    <!-- ===== Home (首页) ===== -->
+    <string name="home_date">周日 · 11月1日</string>
+    <string name="greeting">早上好，</string>
+    <string name="pain_recovery_value">24%</string>
+    <string name="today_pain_index">今日疼痛指数</string>
+    <string name="vs_yesterday">较昨日 -1.2</string>
+    <string name="pain_score_value">2.4</string>
+    <string name="pain_score_unit">/10</string>
+    <string name="pain_level_light">轻度疼痛 · 可进行低负荷训练</string>
+    <string name="recovery_rate">恢复率</string>
+    <string name="grip_strength_label">握力</string>
+    <string name="grip_strength_value">22.4 kg</string>
+    <string name="morning_stiffness_label">晨僵</string>
+    <string name="morning_stiffness_value">4 分钟</string>
+    <string name="record_symptom">记录症状</string>
+    <string name="recovery_training">恢复训练</string>
+    <string name="online_consult">在线问诊</string>
+    <string name="ai_today_advice">AI 今日建议</string>
+    <string name="all">全部</string>
+    <string name="ai_generated">AI 生成</string>
+    <string name="minutes_ago">2 分钟前</string>
+    <string name="ai_advice_summary">减少拇指屈伸负荷，今日以艾灸 + 拉伸为主</string>
+    <string name="ai_advice_detail">近 3 天 14:00–16:00 疼痛评分偏高。建议先温针灸 10 分钟，再做腕伸肌离心训练。</string>
+    <string name="tag_tcm">中医 · 温针灸</string>
+    <string name="tag_west">西医 · 离心训练</string>
+    <string name="task_count">3 项任务 · 约 12 分钟</string>
+    <string name="start_training">开始训练</string>
+    <string name="analysis">默认分析文本</string>
+    <!-- ===== Data (数据) ===== -->
+    <string name="data_board">数据看板</string>
+    <string name="range_7days">近 7 天 · 10月26日 – 11月1日</string>
+    <string name="seg_day">日</string>
+    <string name="seg_week">周</string>
+    <string name="seg_month">月</string>
+    <string name="avg_wrist_pressure">平均手腕压力</string>
+    <string name="vs_last_week">较上周 -1.2</string>
+    <string name="train_done">训练完成</string>
+    <string name="on_time_rate">按时完成率</string>
+    <string name="record_days">记录天数</string>
+    <string name="continuous_record">连续记录</string>
+    <string name="trend_title_data">近7日腕部负荷趋势</string>
+    <string name="legend_load">用腕负荷</string>
+    <string name="week_tcm_forecast">本周中西干预</string>
+    <string name="detail">详情</string>
+    <string name="tcm_regulate">中医调理</string>
+    <string name="moxa_times">艾灸 4 次</string>
+    <string name="tuina_times">推拿 2 次 · 按揉 5 次</string>
+    <string name="west_rehab">西医康复</string>
+    <string name="stretch_times">拉伸 6 次</string>
+    <string name="brace_hours">护具佩戴 21 小时</string>
+
+    <!-- ===== Plan (方案) ===== -->
+    <string name="phase_recovery">第三阶段 · 恢复期</string>
+    <string name="day_progress">第 21 / 28 天</string>
+    <string name="goal">目标：握力恢复至 26 kg</string>
+    <string name="done_21_remain_7">已完成 21 天 · 还剩 7 天</string>
+    <string name="today_tasks">今日任务</string>
+    <string name="tasks_3of4">3 / 4 已完成</string>
+    <string name="task_moxa">温针灸 · 合谷 + 阳溪</string>
+    <string name="task_moxa_sub">10 分钟 · 中医</string>
+    <string name="task_stretch">腕伸肌离心拉伸</string>
+    <string name="task_stretch_sub">3 组 × 12 次 · 西医</string>
+    <string name="task_ice">冰敷消肿</string>
+    <string name="task_ice_sub">8 分钟 · 训练后</string>
+    <string name="task_brace">拇指护具佩戴提醒</string>
+    <string name="task_brace_sub">持续佩戴至 20:00</string>
+    <string name="plan_logic">中西结合 · 方案逻辑</string>
+    <string name="ai_by_constitution">AI 按体质生成</string>
+    <string name="tcm_title">中医 · 通络活血</string>
+    <string name="tcm_desc">艾灸手三里、阳溪；每日 1 次，10 分钟</string>
+    <string name="west_title">西医 · 肌腱负荷管理</string>
+    <string name="west_desc">离心训练 + 护具制动，避免拇指屈伸超过 30°</string>
+    <string name="start_today_training">开始今日训练</string>
+
+    <!-- ===== Profile (我的) ===== -->
+    <string name="profile">我的</string>
+    <string name="user_name">李华</string>
+    <string name="user_phase">恢复期 · 已干预 21 天</string>
+    <string name="stat_record_days">18 天</string>
+    <string name="stat_record_days_label">连续记录</string>
+    <string name="stat_train_times">42 次</string>
+    <string name="stat_train_times_label">完成训练</string>
+    <string name="stat_load_drop">28%</string>
+    <string name="stat_load_drop_label">负荷降幅</string>
+    <string name="my_rehab_file">我的康复档案</string>
+    <string name="brace_device">护具与设备连接</string>
+    <string name="report_export">报告与病历导出</string>
+    <string name="doctor_name">李医生 · 康复科</string>
+    <string name="doctor_desc">中西医结合门诊 · 在线</string>
+    <string name="consult">问诊</string>
+    <string name="reminder_notify">提醒与通知</string>
+    <string name="privacy_data">隐私与数据</string>
+
+    <!-- ===== Record detail (记录详情) ===== -->
+    <string name="record_detail">记录详情</string>
+    <string name="record_time">11月1日 08:20 · 手动记录</string>
+    <string name="pain_score_label">本次疼痛评分</string>
+    <string name="pain_medium">中度</string>
+    <string name="pain_part">疼痛部位</string>
+    <string name="pain_part_value">右腕 · 桡骨茎突</string>
+    <string name="duration">持续时长</string>
+    <string name="duration_value">约 25 分钟</string>
+    <string name="cause">诱因</string>
+    <string name="cause_value">连续鼠标操作 2.5 小时</string>
+    <string name="ai_analysis">AI 分析</string>
+    <string name="ai_analysis_text">疼痛集中于桡骨茎突，符合腱鞘炎典型表现。近 3 天累计用腕 6.5 小时，超出安全阈值 28%，建议减少拇指外展动作，冷敷 30 分钟后再做拉伸。</string>
+    <string name="view_full_report">查看完整分析报告</string>
+    <string name="tcm_viewpoint">中医视角 · 筋伤</string>
+    <string name="tcm_viewpoint_text">局部气血瘀滞，属「筋伤」范畴。可按揉阳溪、合谷各 1 分钟，配合温和灸 10 分钟，忌冷水刺激。</string>
+
+    <!-- ===== Home v2 (米白 + 墨绿 风格) ===== -->
+    <string name="brand_label">JIN·AN   腱鞘炎中西医结合诊疗系统</string>
+    <string name="home_title">把每一次手腕的用力\n都变成可读的康复依据</string>
+    <string name="home_subtitle">与手部腱鞘炎监测设备配合使用，今日以「腕部负荷」为轴，串联手腕姿态角、负荷压力与气血运行三项核心体征，由系统推算腕部负荷与恢复建议。</string>
+    <string name="score_six_dim">六维平衡合奏</string>
+    <string name="score_value">68</string>
+    <string name="score_unit">分</string>
+    <string name="score_footer">日均 6.2 分 · 基线 0 分</string>
+    <string name="view_detail">查看详情</string>
+    <string name="stat_wrist_pressure">手腕压力</string>
+    <string name="stat_wrist_pressure_value">2.4</string>
+    <string name="stat_stiffness">晨僵指数</string>
+    <string name="stat_stiffness_value">18.6</string>
+    <string name="stat_balance">六维平衡</string>
+    <string name="stat_balance_value">91</string>
+    <string name="unit_min">分</string>
+    <string name="trend_title">近7日负担趋势</string>
+    <string name="trend_unit">周 · 单位 分</string>
+    <string name="legend_burden">负担</string>
+    <string name="legend_pressure">手腕压力</string>
+    <string name="legend_stiffness">晨僵</string>
+    <string name="legend_qi">气血</string>
+    <string name="plan_today_title">今日整合方案</string>
+    <string name="plan_tcm_west">中 · 西</string>
+    <string name="view_all_4">查看全部 4 条</string>
+    <string name="item_cold">冷敷刺激</string>
+    <string name="item_cold_sub">4°C 冷敷 15 分钟，配合抗炎</string>
+    <string name="item_cele">塞来昔布 200mg</string>
+    <string name="item_cele_sub">每日 2 次，餐后服用</string>
+    <string name="item_moxa2">艾灸 / 艾条</string>
+    <string name="item_moxa2_sub">温和灸 阳溪、合谷 10 分钟</string>
+    <string name="item_wash">筋骨活血洗剂</string>
+    <string name="item_wash_sub">每日 1 次，水温 40°C</string>
+    <string name="tag_tcm_short">中</string>
+    <string name="tag_west_short">西</string>
+    <string name="reminder_title">智能提醒</string>
+    <string name="reminder_1">上午 10:00–11:30 微握力训练</string>
+    <string name="reminder_1_sub">40 分钟 · 每题 30 秒放松后继续</string>
+    <string name="reminder_2">近 7 日负担趋势下降 17%</string>
+    <string name="reminder_2_sub">方案有效，保持当前强度</string>
+    <string name="reminder_3">艾灸后 4 小时避免接触冷水</string>
+    <string name="reminder_3_sub">防寒保暖，促进局部血液循环</string>
+    <string name="all_items">全部</string>
+
+    <!-- ===== Band connection (手环连接) ===== -->
+    <string name="nav_band">手环连接</string>
+    <string name="band_title">设备</string>
+    <string name="band_sub">ESP32-C3 装置</string>
+    <string name="band_sub_online">ESP32-C3 装置 · 已连接</string>
+    <string name="band_sub_offline">ESP32-C3 装置 · 未连接</string>
+    <string name="band_online_short">在线</string>
+    <string name="band_offline_short">离线</string>
+    <string name="band_watch">手环</string>
+    <string name="band_ready">设备已就绪</string>
+    <string name="band_ready_sub">实时回传 · 采样率 50Hz（每 20ms 一帧）</string>
+    <string name="band_stable">连续佩戴 6.4 小时 · 贴合良好</string>
+    <string name="band_signal">信号强度</string>
+    <string name="band_signal_value">--</string>
+    <string name="band_temp">皮肤温度</string>
+    <string name="band_temp_value">32.4°C</string>
+    <string name="band_posture">手腕姿态角</string>
+    <string name="band_posture_value">--</string>
+    <string name="band_battery">电池</string>
+    <string name="band_battery_value">78%</string>
+    <string name="band_wear">今日佩戴</string>
+    <string name="band_wear_value">91%</string>
+    <string name="band_calib">佩戴校准</string>
+    <string name="band_calib_auto">自动完成</string>
+    <string name="band_press">连接状态</string>
+    <string name="band_press_value">适中</string>
+    <string name="band_position">当前姿态角</string>
+    <string name="band_position_value">偏右</string>
+    <string name="band_temp2">采样帧率</string>
+    <string name="band_temp2_value">良好</string>
+    <string name="band_calib_note">以上均由关节姿态帧实时推算；固件未上报的字段（电量、温度、贴合压力）显示为 --。</string>
+    <string name="band_my_devices">我的设备</string>
+    <string name="band_add">搜索附近设备</string>
+    <string name="band_add_sub">打开装置电源，靠近手机后点这里</string>
+    <string name="band_dev1">还没有添加装置</string>
+    <string name="band_dev1_sub">未连接</string>
+    <string name="band_dev2">腱安 手环 · 同款加强款</string>
+    <string name="band_dev2_sub">已配对 · 电量 52%</string>
+    <string name="band_dev3">腱安 手环 · 轻量版</string>
+    <string name="band_dev3_sub">未配对 · 上次使用 3 天前</string>
+    <string name="band_status_connected">已连接</string>
+    <string name="band_status_paired">已配对</string>
+    <string name="band_status_unpaired">未配对</string>
+    <string name="band_start">开始今日监测</string>
+    <string name="band_guide">查看佩戴指引</string>
+
+    <!-- Status bar placeholder (design only) -->
+    <string name="status_time">9:41</string>
+
+    <!-- ===== BLE / 设备连接（真实链路） ===== -->
+    <string name="ble_device_name">ESP32-C3</string>
+    <string name="ble_state_idle">未连接</string>
+    <string name="ble_state_scanning">正在扫描设备…</string>
+    <string name="ble_state_connecting">正在连接…</string>
+    <string name="ble_state_connected">已连接 · 正在同步</string>
+    <string name="ble_state_ready">设备已就绪</string>
+    <string name="ble_state_disconnected">连接已断开</string>
+    <string name="ble_state_error">连接失败</string>
+    <string name="ble_status_scanning">正在搜索 ESP32-C3</string>
+    <string name="ble_status_ready">连接稳定 · 实时 50Hz</string>
+    <string name="ble_status_offline">等待连接</string>
+    <string name="ble_signal_value">%1$d dBm</string>
+    <string name="ble_posture_value">%1$.1f°</string>
+    <string name="ble_temp_na">未上报</string>
+    <string name="ble_fps">%1$d 帧/秒</string>
+    <string name="ble_not_supported">此设备不支持蓝牙低功耗（BLE）</string>
+    <string name="ble_need_permission">需要蓝牙与位置权限才能搜索设备</string>
+    <string name="ble_need_location">Android 11 及以下需要开启定位服务才能扫描 BLE</string>
+    <string name="ble_enable_bluetooth">请先开启手机蓝牙</string>
+    <string name="ble_scan_timeout">未找到 ESP32-C3，请确认设备已上电并在附近</string>
+    <string name="ble_connect_failed">连接失败，正在重试…</string>
+    <string name="ble_service_missing">未找到约定的 BLE 服务，请检查固件 UUID</string>
+    <string name="ble_calibrate_sent">已下发校准指令，请保持手腕静止</string>
+    <string name="ble_monitor_started">开始今日监测 · 数据接收中</string>
+    <string name="ble_monitor_need_connect">请先连接设备再开始监测</string>
+    <string name="ble_guide_todo">佩戴指引（TODO: 接入图文/视频页）</string>
+    <string name="ble_device_saved">已保存设备</string>
+    <string name="ble_device_default">ESP32-C3 · %1$s</string>
+    <string name="ble_vibration_hint">已下发振动提醒（%1$d ms）</string>
+    <string name="band_calibrate">重新校准 ›</string>
+    <string name="ble_scan_dialog_title">搜索附近设备</string>
+    <string name="ble_scan_dialog_searching">正在搜索 ESP32-C3…</string>
+    <string name="ble_scan_dialog_empty">暂未发现设备</string>
+    <string name="ble_scan_dialog_item">%1$s  ·  %2$s  ·  %3$d dBm</string>
+    <string name="ble_scan_dialog_cancel">取消</string>
+    <string name="ble_connected_device">已连接 · %1$s</string>
+    <string name="ble_device_offline">未连接</string>
+
+    <!-- ===== 设备雷达盘 / 添加设备页 ===== -->
+    <string name="band_model">ESP32-C3</string>
+    <string name="band_scanning">SCANNING...</string>
+    <string name="band_fps_label">采样帧率</string>
+    <string name="band_fps_value">--</string>
+    <string name="band_fps_value_fmt">%1$d Hz</string>
+    <string name="band_fps_idle">—</string>
+    <string name="band_add_title">搜索装置</string>
+    <string name="band_add_hint">把装置靠近手机，开机会自动广播</string>
+    <string name="band_close">关闭</string>
+    <string name="band_found_prefix">已发现</string>
+    <string name="band_found_suffix">台可用设备</string>
+    <string name="band_scan_zero">0</string>
+    <string name="band_pair">连接</string>
+    <string name="band_unknown">未知设备</string>
+    <string name="band_unknown_sub">已加密，非本品牌设备</string>
+    <string name="band_unavailable">不可用</string>
+    <string name="band_add_footer">只列出本项目的装置；手机已连上别的蓝牙音箱之类不会出现在这里</string>
+    <string name="band_scan_device_name">筋安手带 · 拇指加强款</string>
+    <string name="band_scan_device_sub">JA-T2 · 距离约 1.2m</string>
+
+    <!-- 连接页主按钮：一个入口，文案跟着状态走 -->
+    <string name="band_cta_connect">搜索并连接装置</string>
+    <string name="band_cta_scanning">正在搜索…（点此停止）</string>
+    <string name="band_cta_connecting">正在连接…（点此取消）</string>
+    <string name="band_cta_ready">已连接 · 点此断开</string>
+
+    <!-- 设备行 -->
+    <string name="band_row_ready">已连接 · 点按可断开或忘记</string>
+    <string name="band_row_off">未连接 · 点按搜索装置</string>
+    <string name="band_row_scanning">正在搜索…</string>
+    <string name="band_disconnect">断开连接</string>
+    <string name="band_forget">忘记这台装置</string>
+    <string name="band_forgotten">已忘记，下次不会自动连接</string>
+    <string name="band_disconnected_toast">已断开连接</string>
+    <string name="band_dev_dialog">这台装置</string>
+    <string name="band_cancel">取消</string>
+    <string name="band_scan_toast">正在搜索…把装置靠近手机</string>
+
+    <!-- 搜索页 -->
+    <string name="band_scan_searching">正在搜索附近的装置…</string>
+    <string name="band_scan_none">还没发现装置？\n① 确认装置已开机（指示灯在闪）\n② 关掉其它正连着它的手机\n③ 点下面「重新搜索」</string>
+    <string name="band_scan_retry">重新搜索</string>
+    <string name="band_scan_best">信号最好</string>
+    <string name="band_scan_sig_strong">信号强</string>
+    <string name="band_scan_sig_mid">信号一般</string>
+    <string name="band_scan_sig_weak">信号弱</string>
+    <string name="band_scan_already">已连接</string>
+    <string name="band_scan_item_fmt">%1$s · 距离约 %2$.1fm</string>
+
+    <!-- ===== 通用 ===== -->
+    <string name="common_na">--</string>
+    <string name="common_unit_deg">°</string>
+    <string name="common_unit_min">分</string>
+
+    <!-- ===== 导航（新）===== -->
+    <string name="nav_command">理疗</string>
+
+    <!-- ===== 首页（全部由 jointDeg 计算）===== -->
+    <string name="homev2_subtitle">所有数值均由装置回传的关节姿态帧实时计算，连接前不显示任何预设值。</string>
+    <string name="homev2_live_title">实时手腕姿态</string>
+    <string name="homev2_angle_unit">相对中立位的弯角</string>
+    <string name="homev2_tag_straight">接近中立位</string>
+    <string name="homev2_tag_light">轻度屈曲</string>
+    <string name="homev2_tag_flex">明显屈曲</string>
+    <string name="homev2_tag_over">过度屈曲</string>
+    <string name="homev2_avg">今日平均角</string>
+    <string name="homev2_rom">关节活动度</string>
+    <string name="homev2_flex">高负荷时长</string>
+    <string name="homev2_load_title">今日负荷指数</string>
+    <string name="homev2_load_hint_0">屈曲暴露很低，保持当前节奏即可</string>
+    <string name="homev2_load_hint_1">有轻度屈曲累积，每小时做一次腕部牵伸</string>
+    <string name="homev2_load_hint_2">高负荷时间偏多，建议冷敷并减少持续屈曲</string>
+    <string name="homev2_load_hint_3">过度屈曲时间较长，建议立即休息并佩戴支具</string>
+    <string name="homev2_dist_title">角度分布</string>
+    <string name="homev2_dist_0">0-15°</string>
+    <string name="homev2_dist_1">15-30°</string>
+    <string name="homev2_dist_2">30-45°</string>
+    <string name="homev2_dist_3">45-60°</string>
+    <string name="homev2_dist_4">&gt;60°</string>
+    <string name="homev2_advice_title">今日建议</string>
+    <string name="homev2_advice_low">负荷处于低位，继续保持每小时起身活动与手腕放松。</string>
+    <string name="homev2_advice_mid">屈曲时间占比偏高，工作 40 分钟后做 10 次腕部背伸牵伸。</string>
+    <string name="homev2_advice_high">高负荷时段集中，建议冷敷 15 分钟并减少持续屈曲动作。</string>
+    <string name="homev2_advice_over">过度屈曲累计较长，请立即停止用力动作，必要时佩戴支具。</string>
+    <string name="homev2_advice_detail_fmt">已记录 %1$s，其中高负荷 %2$s，平均 %3$.0f°</string>
+    <string name="homev2_conn_online">装置在线 · 实时接收</string>
+    <string name="homev2_conn_offline">未连接装置</string>
+    <string name="homev2_conn_stalled">已连接 · 数据中断</string>
+    <string name="homev2_rssi_fmt">%1$d dBm</string>
+    <string name="homev2_frames_fmt">已接收 %1$d 帧</string>
+
+    <!-- ===== 首页：姿态评估（v2 帧的 roll / pitch）===== -->
+    <string name="posture_title">姿态评估</string>
+    <string name="posture_ok">姿态合理</string>
+    <string name="posture_warn">需要留意</string>
+    <string name="posture_bad">姿态不良</string>
+    <string name="posture_reason_ok">手腕屈伸与前臂角度都在舒适区间</string>
+    <string name="posture_reason_flex">手腕屈曲 %1$.0f°，超出舒适范围，把键盘放低或抬高手腕</string>
+    <string name="posture_reason_roll">前臂侧偏 %1$.0f°，让手背朝上、前臂保持中立</string>
+    <string name="posture_reason_pitch">前臂俯仰 %1$.0f°，调整座椅或桌面高度</string>
+    <string name="posture_roll">前臂侧偏</string>
+    <string name="posture_pitch">前臂俯仰</string>
+    <string name="posture_ratio">合理占比</string>
+    <string name="posture_ratio_fmt">%1$d%%</string>
+    <string name="posture_deg_fmt">%1$.0f°</string>
+    <string name="posture_legacy">当前固件未上报 roll/pitch，请升级到 64 字节帧</string>
+
+    <!-- ===== 数据页（真实历史）===== -->
+    <string name="datav2_sub_fmt">%1$s · 全部指标由关节姿态帧计算</string>
+    <string name="datav2_range_today">今日</string>
+    <string name="datav2_range_week">近 7 天</string>
+    <string name="datav2_range_month">近 30 天</string>
+    <string name="datav2_avg">平均关节角</string>
+    <string name="datav2_rom">活动度</string>
+    <string name="datav2_flex">高负荷时长</string>
+    <string name="datav2_active">采样时长</string>
+    <string name="datav2_posture">姿态合理率</string>
+    <string name="datav2_trend">负荷趋势</string>
+    <string name="datav2_trend_unit">指数 0-100</string>
+    <string name="datav2_legend">负荷指数</string>
+    <string name="datav2_empty">暂无数据</string>
+    <string name="datav2_dist">角度分布</string>
+    <string name="datav2_note">负荷指数 = 0.65 × 屈曲暴露占比 + 0.35 × 平均幅值 / 60°。片段断连不计入采样时长。</string>
+
+    <!-- ===== 理疗设置页（原指令发送） ===== -->
+    <string name="cmd_page_title">热敷与提醒</string>
+    <string name="cmd_sub">设置热敷、振动节奏与姿势提醒，一键下发到装置</string>
+    <string name="cmd_status_online">装置在线</string>
+    <string name="cmd_status_offline">未连接装置</string>
+    <string name="cmd_offline_hint">请先到「手环连接」页完成配对</string>
+
+    <string name="cmd_device_title">装置反馈</string>
+    <string name="cmd_device_no_report">尚未上报</string>
+    <string name="cmd_temp_fmt">%1$.1f°C</string>
+    <string name="cmd_target_fmt">目标 %1$.0f°C · 输出 %2$.0f%%</string>
+    <string name="cmd_target_only_fmt">目标 %1$.0f°C</string>
+
+    <string name="cmd_heat_title">热敷温度</string>
+    <string name="cmd_heat_desc">选好档位后点「开始理疗」。到温自动恒温；装置超过 55°C 会自己断电。</string>
+    <string name="cmd_heat_off">关闭</string>
+
+    <string name="cmd_vib_title">振动设置</string>
+    <string name="cmd_pulse_label">单次震动时长（每次震多久）</string>
+    <string name="cmd_pulse_100">100 ms</string>
+    <string name="cmd_pulse_300">300 ms</string>
+    <string name="cmd_pulse_500">500 ms</string>
+    <string name="cmd_pulse_1000">1000 ms</string>
+    <string name="cmd_gap_label">震动间隔（两下之间停多久）</string>
+    <string name="cmd_gap_2">2 秒</string>
+    <string name="cmd_gap_3">3 秒</string>
+    <string name="cmd_gap_5">5 秒</string>
+    <string name="cmd_gap_10">10 秒</string>
+    <string name="cmd_session_label">理疗时长（一共做多久）</string>
+    <string name="cmd_session_once">单次</string>
+    <string name="cmd_session_5">5 分</string>
+    <string name="cmd_session_10">10 分</string>
+    <string name="cmd_session_15">15 分</string>
+    <string name="cmd_vib_desc">间隔和时长都写进装置里，App 退到后台也照这个节奏走；选「单次」只震一下。</string>
+    <string name="cmd_vib_summary_fmt">当前：每 %1$d 秒震 %2$d ms，共 %3$d 分钟</string>
+    <string name="cmd_vib_summary_once">当前：单次震 %1$d ms</string>
+
+    <string name="cmd_btn_start">开始理疗</string>
+    <string name="cmd_btn_stop">停止热敷与振动</string>
+
+    <string name="cmd_calib_title">关节零位校准</string>
+    <string name="cmd_calib_desc">保持手腕自然伸直，点击后固件把当前姿态记为 0°</string>
+    <string name="cmd_calib_btn">下发校准</string>
+
+    <string name="cmd_log_title">下发记录</string>
+    <string name="cmd_log_sent_calib">已发送校准指令（0x01）</string>
+    <string name="cmd_log_sent_start">已下发：热敷 %1$d°C · 脉冲 %2$d ms · 间隔 %3$d s</string>
+    <string name="cmd_log_sent_start_off">已下发：热敷关闭 · 脉冲 %1$d ms · 间隔 %2$d s</string>
+    <string name="cmd_log_session_fmt">会话 %1$d 分钟，每 %2$d 秒振动一次</string>
+    <string name="cmd_log_single_pulse">单次脉冲 %1$d ms</string>
+    <string name="cmd_log_sent_stop">已下发停止：振动关，热敷关</string>
+    <string name="cmd_log_heat_off">热敷：关闭</string>
+    <string name="cmd_log_no_channel">固件不支持理疗设置通道（需更新固件）</string>
+    <string name="cmd_log_no_ntc">装置未检测到温度探头，热敷不会启动</string>
+    <string name="cmd_log_need_conn">未连接，指令未发送</string>
+
+    <string name="cmd_dev_no_ntc">装置没有检测到温度探头（NTC），热敷不可用。请检查探头与分压电阻的接线后重新连接。</string>
+    <string name="cmd_dev_sensor_fault">温度读数异常，热敷已暂停。请检查探头接线。</string>
+    <string name="cmd_dev_overtemp">已超温，装置自动断电，温度回落后才会恢复。</string>
+    <string name="cmd_dev_ineffective">加热无效：探头没贴紧加热片，或加热片没有通电。</string>
+    <string name="cmd_dev_watchdog">装置已安全切断输出，请重启装置。</string>
+
+    <string name="cmd_ms_fmt">%1$d ms</string>
+
+    <!-- ===== 姿势提醒（久弯震动） ===== -->
+    <string name="alert_title">姿势提醒</string>
+    <string name="alert_dev_wait">未上报</string>
+    <string name="alert_dev_on">已开启</string>
+    <string name="alert_dev_off">已关闭</string>
+    <string name="alert_desc">手腕弯过头并保持一段时间，装置会震一下提醒你。判断在装置里做，App 不用一直开着。</string>
+    <string name="alert_switch_label">提醒开关</string>
+    <string name="alert_off">关闭</string>
+    <string name="alert_on">开启</string>
+    <string name="alert_hold_label">持续多久提醒</string>
+    <string name="alert_hold_3">3 秒</string>
+    <string name="alert_hold_5">5 秒</string>
+    <string name="alert_hold_8">8 秒</string>
+    <string name="alert_hold_10">10 秒</string>
+    <string name="alert_threshold_label">弯曲超过</string>
+    <string name="alert_deg_20">20°</string>
+    <string name="alert_deg_30">30°</string>
+    <string name="alert_deg_40">40°</string>
+    <string name="alert_deg_45">45°</string>
+    <string name="alert_live_none">连接装置后显示实时角度与提醒次数</string>
+    <string name="alert_live_fmt">装置：%1$s · 当前 %2$.1f° · 本次上电已提醒 %3$d 次</string>
+    <string name="alert_live_high_fmt">装置：%1$s · 当前 %2$.1f°，已持续 %3$.1f 秒，到点会震一下</string>
+    <string name="alert_live_session"> · 理疗振动中，暂不叠加</string>
+    <string name="alert_saved_offline">设置已保存，连接装置后自动同步</string>
+    <string name="alert_log_sent">已下发姿势提醒：%1$s · %2$d° · %3$d 秒</string>
+    <string name="alert_log_off">已关闭姿势提醒</string>
+
+    <!-- ===== 使用指导 ===== -->
+    <string name="guide_title">使用指导</string>
+    <string name="guide_entry">使用指导</string>
+    <string name="guide_lead">6 步，完成第一次理疗</string>
+    <string name="guide_lead_sub">建议按顺序做一遍。跳过连接或校准，后面的角度和热敷都会不正常。</string>
+
+    <string name="guide_s1_title">穿戴装置</string>
+    <string name="guide_s1_body">两个传感器分别贴在前臂背侧和手背，绑带不松不勒；手腕能自然伸直，线不压在关节上。</string>
+
+    <string name="guide_s2_title">连接手环</string>
+    <string name="guide_s2_body">打开手机蓝牙 → 底部「手环连接」→ 扫描 → 点 ESP32-C3。连上后首页会显示「已连接」，并开始出现实时角度。</string>
+
+    <string name="guide_s3_title">校准零位</string>
+    <string name="guide_s3_body">到「理疗」页最下方点「下发校准」，手腕自然伸直保持 2 秒。之后所有角度都以这个姿势为 0°。</string>
+
+    <string name="guide_s4_title">设置热敷温度</string>
+    <string name="guide_s4_body">在「理疗」页选 38~45°C，第一次建议 38 或 40。装置没检测到温度探头时会拒绝加热，页面会直接写明原因。</string>
+
+    <string name="guide_s5_title">设置振动并开始</string>
+    <string name="guide_s5_body">「单次震动时长」是每次震多久，「震动间隔」是两下之间停多久，「理疗时长」是一共做多久。三个参数都会写进装置，选好后点「开始理疗」。</string>
+
+    <string name="guide_s6_title">看数据、按时结束</string>
+    <string name="guide_s6_body">首页看实时屈伸角度与负荷评分，「数据」页看当天趋势。做完点「停止热敷与振动」，不要贴着皮肤长时间加热。</string>
+
+    <string name="guide_faq_title">常见问题</string>
+
+    <string name="guide_faq1_q">连上了却没有数据？</string>
+    <string name="guide_faq1_a">回「手环连接」重连一次。首页显示「数据中断」时，App 会在 5~8 秒内自动恢复；一直不恢复就手动重连。</string>
+
+    <string name="guide_faq2_q">热敷不热？</string>
+    <string name="guide_faq2_a">看「理疗」页的装置反馈：未检测到探头、超温、加热无效都会写明原因，按提示检查探头接线或加热片供电。</string>
+
+    <string name="guide_faq3_q">角度一直不是 0？</string>
+    <string name="guide_faq3_a">重新校准一次。校准时手臂要静止，别在活动过程中点校准，否则会把当时的姿势记成零位。</string>
+
+    <string name="guide_faq4_q">每次都要重新连接吗？</string>
+    <string name="guide_faq4_a">不用。连过一次后 App 会记住设备，下次打开自动重连；也可以在「手环连接」页手动断开。</string>
+
+    <string name="guide_faq5_q">姿势提醒怎么调？</string>
+    <string name="guide_faq5_a">在「理疗」页的「姿势提醒」里选择开关、弯曲角度和持续时间。手腕超过角度并保持设定时间，装置会震一下；同一次持续只提醒一次，手臂放平后重新计时。判断在装置里做，App 退到后台也有效。</string>
+
+    <string name="guide_footnote">装置检测到超温、探头异常或主程序卡死时会自己切断加热输出。软件保护不能替代硬件温控开关，长时间热敷请保持有人看护。</string>
+
+    <string name="guide_enter_hint">连接装置、开始理疗，都在主页的四个页面里</string>
+    <string name="guide_enter_home">点我进入主页</string>
+
+    <!-- ===== 首页连接卡 ===== -->
+    <string name="home_link_go">去连接</string>
+
+    <!-- ===== 咨询页（登录 + AI / 人工，同一会话） ===== -->
+    <string name="nav_consult">咨询</string>
+    <string name="consult_title">咨询</string>
+    <string name="consult_subtitle">AI 与人工在同一条对话里，随时切换</string>
+
+    <string name="consult_login_card_title">登录后开始咨询</string>
+    <string name="consult_login_card_consent">登录即表示你同意将本机康复数据上传至云端数据库，用于生成咨询建议与人工问诊归档。你可以随时退出登录。</string>
+    <string name="consult_login_action">登录并同意</string>
+    <string name="consult_account_fmt">已登录：%1$s</string>
+    <string name="consult_consent_fmt">已授权上传 · %1$s</string>
+    <string name="consult_logout">退出</string>
+
+    <string name="consult_tab_ai">AI 咨询</string>
+    <string name="consult_tab_human">人工问诊</string>
+    <string name="consult_hint_ai">本地导诊 Agent 结合本机监测数据回答，仅供参考</string>
+    <string name="consult_hint_human">人工顾问回复，消息先保存在本机</string>
+    <string name="consult_transfer">转人工 ›</string>
+    <string name="consult_cloud_offline">云端未接入 · 消息仅保存在本机</string>
+    <string name="consult_cloud_auth">已授权上传 · 云端服务待接入</string>
+    <string name="consult_agent_status_guest">本地导诊 Agent 已就绪 · 登录后可咨询</string>
+    <string name="consult_agent_status_auth">本地导诊 Agent 已就绪 · 云端未接入</string>
+
+    <string name="consult_quick1">今天负荷怎么样？</string>
+    <string name="consult_quick2">我该怎么调整训练？</string>
+    <string name="consult_quick3">手腕疼怎么办？</string>
+    <string name="consult_input_hint_ai">问 AI 关于手腕负荷、姿态或训练…</string>
+    <string name="consult_input_hint_human">描述症状或问题，发给人工顾问…</string>
+    <string name="consult_send">发送</string>
+
+    <string name="consult_login_title">登录咨询</string>
+    <string name="consult_account_hint">手机号 / 账号</string>
+    <string name="consult_password_hint">密码</string>
+    <string name="consult_agree_label">我已阅读并同意《数据上传与隐私说明》</string>
+    <string name="consult_login_note">云端认证尚未接入，当前为本地登录态；勾选同意后才会保存上传授权。</string>
+    <string name="consult_cancel">取消</string>
+    <string name="consult_login_agree">登录并同意</string>
+    <string name="consult_err_account">请输入手机号或账号</string>
+    <string name="consult_err_password">请输入密码</string>
+    <string name="consult_err_consent">需要先同意数据上传说明</string>
+    <string name="consult_err_empty">请输入咨询内容</string>
+    <string name="consult_login_ok">已登录并记录上传授权，可以开始咨询</string>
+    <string name="consult_logout_ok">已退出登录，本地对话已保留</string>
+
+    <string name="consult_sys_welcome">登录后即可咨询。AI 与人工在同一条对话里，切换后上下文不会丢。</string>
+    <string name="consult_sys_transfer">已转接人工，之前的对话会一并带上。</string>
+    <string name="consult_sys_human_queued">消息已在本机暂存；接入人工服务后会自动发出。</string>
+
+    <string name="consult_ai_prefix">【本地智能建议】</string>
+    <string name="consult_ai_agent_prefix">【本地导诊 Agent】</string>
+    <string name="consult_ai_error">本地导诊服务暂时不可用，请稍后重试或转人工。</string>
+    <string name="consult_ai_no_data">本机还没有监测数据。连上手环并采集一段时间后，我再根据真实数据给建议。</string>
+    <string name="consult_ai_pain">疼痛明显或持续加重时先减少用力、局部冷敷，并尽快转人工由医生判断。</string>
+    <string name="consult_ai_train">训练安排要看今天的负荷：负荷偏高时先休息和牵伸，负荷低时再循序渐进增加组数。</string>
+    <string name="consult_ai_metric_fmt">今日负荷指数 %1$d，平均关节角 %2$d°。</string>
+    <string name="consult_ai_low">负荷处于低位，保持每小时起身活动与手腕放松即可。</string>
+    <string name="consult_ai_mid">有轻度屈曲累积，工作 40 分钟后做 10 次腕部背伸牵伸。</string>
+    <string name="consult_ai_high">高负荷时间偏多，建议冷敷并减少持续屈曲动作。</string>
+    <string name="consult_ai_over">过度屈曲时间较长，建议立即休息并考虑佩戴支具。</string>
+    <string name="consult_ai_disclaimer">以上仅供参考，不能替代医生诊断；如疼痛加重请转人工。</string>
+
+    <string name="consult_sender_me">我</string>
+    <string name="consult_sender_ai">AI 助手</string>
+    <string name="consult_sender_human">人工顾问</string>
+    <string name="consult_sender_system">系统</string>
+</resources>

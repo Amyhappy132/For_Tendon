@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 参考设计稿中央的「手环产品图」：深墨绿粗环 + 右侧黑色传感模块 + 绿色指示灯。
+     纯 vector 绘制，无需位图资源；240×240 视口，环心 (120,120)，半径 74。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp"
+    android:height="240dp"
+    android:viewportWidth="240"
+    android:viewportHeight="240">
+
+    <!-- 环在桌面上的淡投影 -->
+    <path
+        android:fillColor="#122F6B52"
+        android:pathData="M 54,190 A 66,11 0 1,0 186,190 A 66,11 0 1,0 54,190 Z" />
+
+    <!-- 主环：用 stroke 画整圆，线宽即环宽（22） -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M 46,120 A 74,74 0 1,1 194,120 A 74,74 0 1,1 46,120"
+        android:strokeColor="#1B4B3A"
+        android:strokeLineCap="butt"
+        android:strokeWidth="22" />
+
+    <!-- 环外沿细描边，做出厚度 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M 35,120 A 85,85 0 1,1 205,120 A 85,85 0 1,1 35,120"
+        android:strokeColor="#59123528"
+        android:strokeWidth="1.5" />
+
+    <!-- 环内沿阴影，做出内凹的立体感 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M 120,57 A 63,63 0 0,1 183,120"
+        android:strokeColor="#4D0B2419"
+        android:strokeWidth="3" />
+
+    <!-- 左上高光弧 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M 120,35 A 85,85 0 0,0 60,60"
+        android:strokeColor="#8C6FA98A"
+        android:strokeWidth="3" />
+
+    <!-- 右侧传感模块：圆角矩形，压在环上 -->
+    <path
+        android:fillColor="#14211C"
+        android:pathData="M 186,92 L 202,92 A 13,13 0 0,1 215,105 L 215,135 A 13,13 0 0,1 202,148 L 186,148 A 13,13 0 0,1 173,135 L 173,105 A 13,13 0 0,1 186,92 Z" />
+
+    <!-- 模块左缘高光 -->
+    <path
+        android:fillColor="#40544A"
+        android:pathData="M 178,106 L 178,134 A 2,2 0 0,0 180,136 L 180,104 A 2,2 0 0,0 178,106 Z" />
+
+    <!-- 指示灯外圈光晕 -->
+    <path
+        android:fillColor="#3D2FE0A0"
+        android:pathData="M 194,108 A 12,12 0 1,1 193.9,108 Z" />
+
+    <!-- 指示灯 -->
+    <path
+        android:fillColor="#38E0A6"
+        android:pathData="M 194,113 A 7,7 0 1,1 193.9,113 Z" />
+
+    <!-- 指示灯高光点 -->
+    <path
+        android:fillColor="#C6FFE8"
+        android:pathData="M 192,116 A 3,3 0 1,1 191.9,116 Z" />
+</vector>

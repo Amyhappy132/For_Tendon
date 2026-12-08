@@ -1,0 +1,42 @@
+<resources>
+    <!-- Spacing scale -->
+    <dimen name="space_2">2dp</dimen>
+    <dimen name="space_4">4dp</dimen>
+    <dimen name="space_6">6dp</dimen>
+    <dimen name="space_8">8dp</dimen>
+    <dimen name="space_10">10dp</dimen>
+    <dimen name="space_12">12dp</dimen>
+    <dimen name="space_14">14dp</dimen>
+    <dimen name="space_16">16dp</dimen>
+    <dimen name="space_18">18dp</dimen>
+    <dimen name="space_20">20dp</dimen>
+    <dimen name="space_24">24dp</dimen>
+    <dimen name="space_28">28dp</dimen>
+    <dimen name="space_32">32dp</dimen>
+
+    <!-- Card geometry -->
+    <dimen name="card_radius_lg">24dp</dimen>
+    <dimen name="card_radius">20dp</dimen>
+    <dimen name="card_radius_sm">14dp</dimen>
+    <dimen name="card_elevation">4dp</dimen>
+    <dimen name="card_padding">18dp</dimen>
+    <dimen name="screen_padding">20dp</dimen>
+
+    <!-- Text sizes -->
+    <dimen name="text_display">26sp</dimen>
+    <dimen name="text_title">22sp</dimen>
+    <dimen name="text_h2">18sp</dimen>
+    <dimen name="text_h3">16sp</dimen>
+    <dimen name="text_body">14sp</dimen>
+    <dimen name="text_body_sm">13sp</dimen>
+    <dimen name="text_caption">12sp</dimen>
+    <dimen name="text_micro">11sp</dimen>
+    <dimen name="text_score">40sp</dimen>
+
+    <!-- Bottom nav height -->
+    <dimen name="bottom_nav_height">64dp</dimen>
+
+    <!-- Device radar disk -->
+    <dimen name="device_ring_size">240dp</dimen>
+    <dimen name="device_product_size">156dp</dimen>
+</resources>

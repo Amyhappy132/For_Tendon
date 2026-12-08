@@ -1,0 +1,33 @@
+# ---------- Gradle / Android 构建产物 ----------
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.hprof
+
+# ---------- IDE ----------
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# ---------- 本机配置（SDK 路径等，换电脑就失效）----------
+local.properties
+
+# ---------- 运行时日志 / 临时文件 ----------
+*.log
+dist/share/server.log
+
+# ---------- agent 模块：只留源码，不提交编译产物与打包备份 ----------
+agent/java-native/lib/
+agent/java-native*.zip
+
+# ---------- PlatformIO 构建缓存（项目内那份旧固件副本）----------
+esp32/.pio/
+
+# ---------- 系统垃圾 ----------
+.DS_Store
+Thumbs.db
+desktop.ini

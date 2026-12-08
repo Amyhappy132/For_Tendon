@@ -1,0 +1,6 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <!-- 注意：每条 C 命令后面必须跟 6 的倍数个坐标，缺一个数字就会在
+         运行期抛 IllegalArgumentException 并导致整个布局 inflate 失败。 -->
+    <path android:fillColor="#000000" android:pathData="M17,8 C8,10 5.9,16.17 3.82,21.34 L5.71,22 l1.09,-2.39 C9.36,19.5 11,17 12.5,14.5 C20,15 22,11 22,11 C19,10 17,8 17,8 Z" />
+</vector>

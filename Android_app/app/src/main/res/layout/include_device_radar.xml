@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设备雷达盘（设备页 / 添加设备页共用）。
+     层级：同心圆底 → 旋转扫描扇形 → 手环产品图 → 环内蓝牙与型号文字 → 连接指示点。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="@dimen/device_ring_size"
+    android:layout_height="@dimen/device_ring_size"
+    android:layout_gravity="center_horizontal">
+
+    <!-- 多层同心圆 + 中心浅绿柔光 -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_radar" />
+
+    <!-- 扫描扇形，SCANNING 时由 Java 旋转 -->
+    <View
+        android:id="@+id/radarSweep"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_radar_sweep" />
+
+    <!-- 手环产品图：深墨绿环 + 黑色模块 + 绿色指示灯 -->
+    <ImageView
+        android:layout_width="@dimen/device_product_size"
+        android:layout_height="@dimen/device_product_size"
+        android:layout_gravity="center"
+        android:contentDescription="@string/band_watch"
+        android:src="@drawable/ic_band_product" />
+
+    <!-- 环内信息：蓝牙 + 型号 / SCANNING... -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <ImageView
+            android:layout_width="13dp"
+            android:layout_height="13dp"
+            android:alpha="0.5"
+            android:contentDescription="@string/band_watch"
+            android:src="@drawable/ic_bluetooth"
+            app:tint="@color/primary" />
+
+        <TextView
+            android:id="@+id/tvRadarLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:alpha="0.55"
+            android:letterSpacing="0.16"
+            android:text="@string/band_model"
+            android:textColor="@color/primary"
+            android:textSize="9sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 右上角连接指示点（贴着外圈） -->
+    <View
+        android:id="@+id/dotBandConnected"
+        android:layout_width="11dp"
+        android:layout_height="11dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="46dp"
+        android:layout_marginEnd="34dp"
+        android:background="@drawable/bg_dot_gray" />
+</FrameLayout>

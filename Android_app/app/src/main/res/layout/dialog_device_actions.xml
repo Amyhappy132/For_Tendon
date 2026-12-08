@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  点已连接装置后弹出的操作卡：断开 / 忘记 / 取消。
+  没有用系统 AlertDialog —— 它会把按钮写成大写英文、白底方角，
+  和整套米色圆角完全不是一回事。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="320dp"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_card_white_lg"
+    android:orientation="vertical"
+    android:padding="@dimen/space_20">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/band_dev_dialog"
+        android:textColor="@color/text_primary"
+        android:textSize="@dimen/text_h3"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tvActAddr"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_4"
+        android:text="@string/band_dev1"
+        android:textColor="@color/text_tertiary"
+        android:textSize="@dimen/text_micro" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="@dimen/space_14"
+        android:background="@color/divider" />
+
+    <TextView
+        android:id="@+id/btnActDisconnect"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:gravity="center_vertical"
+        android:text="@string/band_disconnect"
+        android:textColor="@color/text_primary"
+        android:textSize="@dimen/text_body"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/btnActForget"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:gravity="center_vertical"
+        android:text="@string/band_forget"
+        android:textColor="@color/pain"
+        android:textSize="@dimen/text_body"
+        android:textStyle="bold" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/divider" />
+
+    <TextView
+        android:id="@+id/btnActCancel"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:gravity="center"
+        android:text="@string/band_cancel"
+        android:textColor="@color/text_secondary"
+        android:textSize="@dimen/text_body_sm" />
+</LinearLayout>

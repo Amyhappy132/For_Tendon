@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设备列表行的小手环图标（线性，靠 tint 上色） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M 12,4.5 A 7.5,7.5 0 1,1 11.9,4.5 Z"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.4" />
+
+    <path
+        android:fillColor="#000000"
+        android:pathData="M 17,9 L 19,9 A 2,2 0 0,1 21,11 L 21,13 A 2,2 0 0,1 19,15 L 17,15 A 2,2 0 0,1 15,13 L 15,11 A 2,2 0 0,1 17,9 Z" />
+
+    <path
+        android:fillColor="#000000"
+        android:pathData="M 12,10.5 A 1.5,1.5 0 1,1 11.9,10.5 Z" />
+</vector>

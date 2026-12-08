@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设备雷达盘底：多层同心细圆 + 中心浅绿柔光圆。
+     参考设计稿里圆盘几乎融进米白背景，只留极淡的线圈，不用粗进度环。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 最外圈：比页面底色稍亮一点的盘面 -->
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#F7F9F3" />
+            <stroke android:width="1dp" android:color="#E2EBDF" />
+        </shape>
+    </item>
+
+    <!-- 第二圈细线 -->
+    <item
+        android:bottom="20dp"
+        android:left="20dp"
+        android:right="20dp"
+        android:top="20dp">
+        <shape android:shape="oval">
+            <solid android:color="@android:color/transparent" />
+            <stroke android:width="1dp" android:color="#E7EFE3" />
+        </shape>
+    </item>
+
+    <!-- 中心柔光圆 -->
+    <item
+        android:bottom="42dp"
+        android:left="42dp"
+        android:right="42dp"
+        android:top="42dp">
+        <shape android:shape="oval">
+            <solid android:color="#ECF3E9" />
+        </shape>
+    </item>
+
+    <!-- 中心圆内一圈更淡的刻度线 -->
+    <item
+        android:bottom="64dp"
+        android:left="64dp"
+        android:right="64dp"
+        android:top="64dp">
+        <shape android:shape="oval">
+            <solid android:color="@android:color/transparent" />
+            <stroke android:width="1dp" android:color="#E3EDDF" />
+        </shape>
+    </item>
+</layer-list>

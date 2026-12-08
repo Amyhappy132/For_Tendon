@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 雷达扫描扇形：0°~80° 分成 4 段，透明度递减做出「拖尾」。
+     叠在 bg_radar 之上，扫描时由 Java 用 RotateAnimation 匀速旋转。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp"
+    android:height="240dp"
+    android:viewportWidth="240"
+    android:viewportHeight="240">
+
+    <path
+        android:fillColor="#2A2F6B52"
+        android:pathData="M 120,120 L 240,120 A 120,120 0 0,1 232.76,161.04 Z" />
+
+    <path
+        android:fillColor="#1E2F6B52"
+        android:pathData="M 120,120 L 232.76,161.04 A 120,120 0 0,1 211.93,197.13 Z" />
+
+    <path
+        android:fillColor="#122F6B52"
+        android:pathData="M 120,120 L 211.93,197.13 A 120,120 0 0,1 180,223.92 Z" />
+
+    <path
+        android:fillColor="#082F6B52"
+        android:pathData="M 120,120 L 180,223.92 A 120,120 0 0,1 140.84,238.18 Z" />
+</vector>

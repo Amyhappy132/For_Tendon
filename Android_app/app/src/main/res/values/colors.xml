@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ===== App surface (warm cream / 米白) ===== -->
+    <color name="bg_app">#F2F0E4</color>
+    <color name="card_bg">#FFFFFF</color>
+    <color name="card_bg_soft">#F7F5E9</color>
+    <color name="bottom_nav_bg">#FBFAF2</color>
+
+    <!-- ===== Brand / primary (deep forest green / 墨绿) ===== -->
+    <color name="primary">#1B4B3A</color>
+    <color name="primary_dark">#123528</color>
+    <color name="primary_light">#E4EEE6</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="accent_green">#3E7A5E</color>
+    <color name="progress_green">#2F6B52</color>
+    <color name="ring_track">#DCE6DC</color>
+    <color name="chip_green_bg">#E7EFE7</color>
+    <color name="dot_green">#2FA36B</color>
+
+    <!-- ===== Text ===== -->
+    <color name="text_primary">#1C241E</color>
+    <color name="text_secondary">#5F6858</color>
+    <color name="text_tertiary">#8C9484</color>
+
+    <!-- ===== Neutral ===== -->
+    <color name="divider">#EAE7D9</color>
+    <color name="chip_gray">#EDEBDE</color>
+    <color name="bar_track">#E7E5D8</color>
+
+    <!-- ===== TCM / 中医 (warm tan) ===== -->
+    <color name="tcm">#8A6A3B</color>
+    <color name="tcm_bg">#F4EBD9</color>
+    <color name="tcm_bg2">#EFE1C9</color>
+    <color name="tcm_deep">#6E5228</color>
+
+    <!-- ===== Western medicine / 西医 (muted slate) ===== -->
+    <color name="west">#4A5B6E</color>
+    <color name="west_bg">#EAEEF2</color>
+
+    <!-- ===== Pain / alert (terracotta red) ===== -->
+    <color name="pain">#B4553E</color>
+    <color name="pain_bg">#F7E7DF</color>
+
+    <!-- ===== Bottom nav states ===== -->
+    <color name="nav_selected">#1B4B3A</color>
+    <color name="nav_unselected">#9AA294</color>
+</resources>

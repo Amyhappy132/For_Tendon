@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「添加设备」全屏页：与设备页共用雷达盘，SCANNING 时扇形旋转。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_app"
+    android:orientation="vertical"
+    android:paddingStart="@dimen/screen_padding"
+    android:paddingTop="@dimen/space_24"
+    android:paddingEnd="@dimen/screen_padding"
+    android:paddingBottom="@dimen/space_24">
+
+    <!-- ===== 标题栏 ===== -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/band_add_title"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/text_title"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_4"
+                android:text="@string/band_add_hint"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/text_micro" />
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/btnCloseScan"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_circle_white"
+            android:contentDescription="@string/band_close"
+            android:padding="9dp"
+            android:src="@drawable/ic_close"
+            app:tint="@color/primary" />
+    </LinearLayout>
+
+    <!-- ===== 扫描中的雷达盘 ===== -->
+    <include
+        android:id="@+id/radarScan"
+        layout="@layout/include_device_radar"
+        android:layout_width="@dimen/device_ring_size"
+        android:layout_height="@dimen/device_ring_size"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="@dimen/space_8" />
+
+    <!-- ===== 已发现 N 台可用设备 ===== -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="@dimen/space_4"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/band_found_prefix"
+            android:textColor="@color/text_secondary"
+            android:textSize="@dimen/text_micro" />
+
+        <TextView
+            android:id="@+id/tvScanCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="3dp"
+            android:paddingEnd="3dp"
+            android:text="@string/band_scan_zero"
+            android:textColor="@color/accent_green"
+            android:textSize="@dimen/text_micro"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/band_found_suffix"
+            android:textColor="@color/text_secondary"
+            android:textSize="@dimen/text_micro" />
+    </LinearLayout>
+
+    <!-- ===== 设备卡片 ===== -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_14"
+        android:background="@drawable/bg_card_white_lg"
+        android:orientation="vertical"
+        android:paddingTop="@dimen/space_6"
+        android:paddingBottom="@dimen/space_6">
+
+        <!-- 扫描到的真实设备动态加到这里 -->
+        <LinearLayout
+            android:id="@+id/llScanDevices"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
+        <TextView
+            android:id="@+id/tvScanEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:lineSpacingExtra="4dp"
+            android:paddingTop="@dimen/space_16"
+            android:paddingBottom="@dimen/space_16"
+            android:text="@string/band_scan_searching"
+            android:textColor="@color/text_tertiary"
+            android:textSize="@dimen/text_micro" />
+    </LinearLayout>
+
+    <!-- 搜不到的时候总得有个「再试一次」——原来只能关掉重进 -->
+    <TextView
+        android:id="@+id/btnRescan"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginTop="@dimen/space_14"
+        android:background="@drawable/bg_pill_outline"
+        android:drawableStart="@drawable/ic_refresh"
+        android:drawablePadding="@dimen/space_6"
+        android:drawableTint="@color/primary"
+        android:gravity="center"
+        android:text="@string/band_scan_retry"
+        android:textColor="@color/primary"
+        android:textSize="@dimen/text_body_sm"
+        android:textStyle="bold" />
+
+    <!-- ===== 底部说明 ===== -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_10"
+        android:gravity="center"
+        android:text="@string/band_add_footer"
+        android:textColor="@color/text_tertiary"
+        android:textSize="10sp" />
+</LinearLayout>

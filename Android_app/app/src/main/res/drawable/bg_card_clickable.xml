@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 可点击的白卡片：外观与 bg_card_white 一致，按下时在圆角内出波纹。
+     直接用 ?attr/selectableItemBackground 会把波纹画成直角，和圆角对不上。 -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#221B4B3A">
+
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/card_bg" />
+            <corners android:radius="@dimen/card_radius" />
+        </shape>
+    </item>
+</ripple>

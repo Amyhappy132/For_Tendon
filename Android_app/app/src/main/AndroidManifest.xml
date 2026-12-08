@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- ============================================================
+         BLE 权限（连接 ESP32-C3 双 MPU6050 关节姿态设备）
+         - Android 12 (API 31)+ : BLUETOOTH_SCAN / BLUETOOTH_CONNECT（运行时权限）
+         - Android 11 (API 30)- : BLUETOOTH / BLUETOOTH_ADMIN + ACCESS_FINE_LOCATION
+                                  （BLE 扫描在旧系统上依赖定位权限）
+         ============================================================ -->
+    <uses-permission android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="30" />
+
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- 声明使用 BLE 硬件（required=false 便于在无 BLE 设备上仍能安装） -->
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.TendonAI">
+
+        <!-- ===== 首页 / Home (hosts the bottom navigation) ===== -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- ===== 记录详情 / Record detail ===== -->
+        <activity
+            android:name=".RecordDetailActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <!-- ===== 使用指导 / User guide ===== -->
+        <activity
+            android:name=".GuideActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+    </application>
+
+</manifest>
