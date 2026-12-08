@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>数据运营中心 · TendonAI</title>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div>
+      <h1>腱鞘炎智能护腕 · 数据运营中心 <span class="tag">ADMIN</span></h1>
+      <div class="meta">TENOSYNOVITIS SMART WRISTBAND · OPERATION CENTER · <span id="updated"></span></div>
+    </div>
+    <div class="actions">
+      <a class="btn" href="/doctor">医生端</a>
+      <button class="btn" onclick="logout()">退出登录</button>
+    </div>
+  </div>
+
+  <div id="root" class="loading">正在加载运营数据…</div>
+  <p class="note" id="sourceNote"></p>
+</div>
+
+<script src="/assets/common.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  (async function () {
+    const me = await guard('ADMIN');
+    if (!me) return;
+    const r = await api('/api/dashboard/operation');
+    if (r.status !== 200) {
+      $('root').textContent = r.data.error || '数据加载失败';
+      return;
+    }
+    const d = r.data;
+    $('updated').textContent = d.updated;
+    $('sourceNote').textContent = sourceNote(d.source);
+
+    $('root').innerHTML = `
+      <div class="grid stats">
+        ${d.stats.map(x => `<div class="card"><div class="stat-label">${escapeHtml(x.label)}</div>
+          <div class="stat-value">${fmt(x.value)}</div><span class="delta">${escapeHtml(x.delta)}</span></div>`).join('')}
+      </div>
+      <div class="grid cols">
+        <div class="card"><h3>患者增长趋势 <small>近 12 个月</small></h3><div class="bars" id="growth"></div></div>
+        <div class="card"><h3>患者康复阶段分布 <small>实时</small></h3>
+          <div class="stage-wrap" id="stages"><div class="donut"></div><div class="donut-center"></div><div class="legend"></div></div>
+        </div>
+        <div class="card"><h3>患者地域分布 TOP 8</h3><div id="regions"></div></div>
+        <div class="card"><h3>设备在线状态 <small id="devTotal"></small></h3>
+          <div class="device-row" id="devices"></div>
+        </div>
+        <div class="card"><h3>实时告警 <small id="alertCount"></small></h3><ul class="list" id="alerts"></ul></div>
+        <div class="card"><h3>佩戴依从率趋势 <small>当前 ${escapeHtml(d.stats[4].value)}</small></h3><div class="bars" id="compliance"></div></div>
+        <div class="card"><h3>答疑量趋势 <small>今日 ${fmt(d.stats[3].value)} 条</small></h3><div class="bars" id="qa"></div></div>
+      </div>`;
+
+    bars($('growth'), d.growth);
+    donut($('stages'), d.stages, '累计患者');
+    const maxRegion = Math.max(...d.regions.map(x => x.value), 1);
+    $('regions').innerHTML = d.regions.map((x, i) =>
+      `<div class="rank-row"><span class="name">${i + 1} ${escapeHtml(x.name)}</span>` +
+      `<span class="track"><span class="fill" style="width:${(x.value / maxRegion * 100).toFixed(1)}%"></span></span>` +
+      `<span class="num">${fmt(x.value)}</span></div>`).join('');
+
+    const dev = d.devices;
+    $('devTotal').textContent = `${fmt(dev.total)} 台在网 · 在线率 ${escapeHtml(dev.rate)}`;
+    $('devices').innerHTML = [
+      ['在线', dev.online], ['离线', dev.offline], ['待激活', dev.inactive]
+    ].map(([label, value]) => `<div class="device-chip"><b>${fmt(value)}</b><span>${label}</span></div>`).join('');
+
+    $('alertCount').textContent = `${d.alerts.length} 条`;
+    $('alerts').innerHTML = d.alerts.map(x =>
+      `<li><span>${escapeHtml(x.text)}</span><span class="time">${escapeHtml(x.time)}</span></li>`).join('');
+    bars($('compliance'), d.complianceTrend);
+    bars($('qa'), d.qaTrend);
+  })();
+</script>
+</body>
+</html>

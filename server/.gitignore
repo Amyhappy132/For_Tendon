@@ -1,0 +1,5 @@
+out/
+*.class
+.*-cookie
+.gradel-check-*.js
+.DS_Store

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>登录 · TendonAI</title>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="login-page">
+  <div class="login-card">
+    <div class="login-brand">
+      <span class="badge">TENDONAI · 云端服务</span>
+      <h1>腱鞘炎智能护腕</h1>
+      <p>腕部姿态监测、风险评估与医患协同平台。登录后进入医生工作台或数据运营中心。</p>
+      <ul>
+        <li>50Hz 逐帧欧拉角与腱鞘炎暴露指标</li>
+        <li>AI 导诊与人工咨询共用会话流</li>
+        <li>登录即授权，所有上传留痕可审计</li>
+      </ul>
+    </div>
+    <div class="login-form">
+      <h2>账号登录</h2>
+      <p class="sub">TendonAI Backend · 安全会话</p>
+      <div class="tabs">
+        <button id="tabAdmin" class="active" type="button">医生 / 运营</button>
+        <button id="tabApp" type="button">App 用户</button>
+      </div>
+
+      <form id="adminForm">
+        <label for="username">账号</label>
+        <input id="username" type="text" autocomplete="username" placeholder="admin">
+        <label for="password">密码</label>
+        <input id="password" type="password" autocomplete="current-password" placeholder="••••••">
+        <div class="check">登录即表示你已阅读并同意平台的数据处理规则；会话 12 小时后自动失效。</div>
+        <button class="primary" type="submit">登录控制台</button>
+      </form>
+
+      <form id="appForm" hidden>
+        <label for="account">邮箱 / 手机号</label>
+        <input id="account" type="text" autocomplete="username" placeholder="patient@tendonai.cn">
+        <label for="appPassword">密码</label>
+        <input id="appPassword" type="password" autocomplete="current-password" placeholder="至少 6 位">
+        <label class="check"><input id="consent" type="checkbox" checked>
+          <span>我已阅读并同意《数据上传与隐私说明》，登录即授权上传腕部监测数据到云端数据库。</span></label>
+        <div style="display:flex;gap:10px">
+          <button id="appLoginBtn" class="primary" type="button">登录</button>
+          <button id="appRegBtn" class="btn" type="button" style="width:120px">注册</button>
+        </div>
+      </form>
+
+      <div id="msg" class="msg"></div>
+      <div id="appResult" class="hint" hidden></div>
+      <div class="hint" id="hint">演示账号：控制台 <b>admin / admin123</b>；App <b>patient@tendonai.cn / 123456</b>（演示模式下可用）。</div>
+    </div>
+  </div>
+
+  <script src="/assets/common.js"></script>
+  <script>
+    const $ = id => document.getElementById(id);
+    const next = new URLSearchParams(location.search).get('next');
+    const msg = $('msg');
+
+    function show(text, ok = false) {
+      msg.textContent = text;
+      msg.className = 'msg ' + (ok ? 'ok' : 'error');
+    }
+
+    $('tabAdmin').onclick = () => {
+      $('tabAdmin').classList.add('active'); $('tabApp').classList.remove('active');
+      $('adminForm').hidden = false; $('appForm').hidden = true; $('hint').hidden = false;
+    };
+    $('tabApp').onclick = () => {
+      $('tabApp').classList.add('active'); $('tabAdmin').classList.remove('active');
+      $('appForm').hidden = false; $('adminForm').hidden = true; $('hint').hidden = true;
+    };
+
+    $('adminForm').onsubmit = async e => {
+      e.preventDefault();
+      const btn = e.target.querySelector('button[type=submit]');
+      btn.disabled = true;
+      const r = await api('/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: $('username').value.trim(), password: $('password').value })
+      });
+      btn.disabled = false;
+      if (r.status !== 200) return show(r.data.error || '登录失败');
+      const role = r.data.role;
+      const target = next && (next.startsWith('/doctor') || (next.startsWith('/operation') && role === 'ADMIN'))
+        ? next : (role === 'ADMIN' ? '/operation' : '/doctor');
+      location.replace(target);
+    };
+
+    async function appAuth(path) {
+      const r = await api(path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          account: $('account').value.trim(),
+          password: $('appPassword').value,
+          displayName: $('account').value.trim(),
+          consent: $('consent').checked
+        })
+      });
+      if (r.status >= 400) {
+        show(r.data.error || '操作失败');
+        $('appResult').hidden = true;
+        return;
+      }
+      show('验证通过：登录态已写入 HttpOnly Cookie。', true);
+      $('appResult').hidden = false;
+      $('appResult').innerHTML = `用户 ID <b>${r.data.userId}</b> · 授权版本 <b>${escapeHtml(r.data.consentVersion || '-')}</b><br>` +
+        `会话 Token（前 16 位）：<code>${escapeHtml(String(r.data.token).slice(0, 16))}…</code>`;
+    }
+    $('appLoginBtn').onclick = () => appAuth('/api/auth/app-login');
+    $('appRegBtn').onclick = () => appAuth('/api/auth/register');
+  </script>
+</body>
+</html>

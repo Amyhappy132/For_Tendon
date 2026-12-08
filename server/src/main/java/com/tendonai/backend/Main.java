@@ -1,0 +1,314 @@
+package com.tendonai.backend;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import com.tendonai.backend.store.AuthStore;
+import com.tendonai.backend.store.MemoryAuthStore;
+import com.tendonai.backend.store.MysqlAuthStore;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+
+/** TendonAI 登录后端：登录授权 API + 两张登录后才可访问的看板。 */
+public final class Main {
+    private static AuthStore store;
+    private static Sessions sessions;
+    private static Path webDir;
+    private static String policy = "data-upload-v1";
+    private static final Throttle THROTTLE = new Throttle();
+
+    public static void main(String[] args) throws Exception {
+        String configPath = args.length > 0 ? args[0] : "config.properties";
+        Config config = new Config(configPath);
+        Path base = config.baseDir();
+
+        boolean memory = "memory".equals(config.get("auth.store", "mysql"));
+        DB.configure(config);
+        DB.initSchema(base.resolve("sql"), config.getBool("db.autoInit", true));
+
+        store = memory ? new MemoryAuthStore() : new MysqlAuthStore();
+        store.bootstrap(config.get("bootstrap.admin.username", "admin"),
+                config.get("bootstrap.admin.password", "admin123"),
+                config.get("bootstrap.admin.display", "系统管理员"));
+        sessions = new Sessions(config.getInt("session.ttlMinutes", 720));
+        webDir = base.resolve("web");
+        HttpUtil.setCors(config.get("cors.allowedOrigin", "*"));
+
+        int port = config.getInt("server.port", 8080);
+        HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
+        server.createContext("/", Main::handle);
+        server.setExecutor(Executors.newFixedThreadPool(Math.max(4, Runtime.getRuntime().availableProcessors())));
+        server.start();
+        System.out.println("TendonAI backend started: http://localhost:" + port);
+        System.out.println("  登录页   http://localhost:" + port + "/login");
+        System.out.println("  医生端   http://localhost:" + port + "/doctor");
+        System.out.println("  运营端   http://localhost:" + port + "/operation");
+        System.out.println("  存储模式 " + (memory ? "memory(演示)" : "mysql")
+                + "，数据库 " + (DB.available() ? "可用" : "不可用"));
+    }
+
+    private static void handle(HttpExchange ex) throws IOException {
+        try {
+            String path = ex.getRequestURI().getPath();
+            String method = ex.getRequestMethod();
+            if ("OPTIONS".equals(method)) {
+                HttpUtil.cors(ex);
+                ex.sendResponseHeaders(204, -1);
+                ex.close();
+                return;
+            }
+            if (path.equals("/health")) {
+                HttpUtil.json(ex, 200, Map.of("ok", true, "db", DB.available(),
+                        "store", store instanceof MysqlAuthStore ? "mysql" : "memory"));
+                return;
+            }
+            if (path.startsWith("/api/")) {
+                api(ex, path, method);
+                return;
+            }
+            page(ex, path);
+        } catch (Exception e) {
+            System.err.println("[error] " + e);
+            try {
+                HttpUtil.json(ex, 500, HttpUtil.error("服务器内部错误"));
+            } catch (IOException ignored) {}
+        } finally {
+            ex.close();
+        }
+    }
+
+    private static void api(HttpExchange ex, String path, String method) throws IOException {
+        if (!"POST".equals(method) && !"GET".equals(method)) {
+            HttpUtil.json(ex, 405, HttpUtil.error("METHOD_NOT_ALLOWED"));
+            return;
+        }
+        Map<String, Object> req = new LinkedHashMap<>();
+        if ("POST".equals(method)) {
+            try {
+                String body = HttpUtil.body(ex);
+                if (!body.isBlank()) req = Json.asObject(Json.parse(body));
+            } catch (Exception e) {
+                HttpUtil.json(ex, 400, HttpUtil.error("请求不是合法 JSON"));
+                return;
+            }
+        }
+
+        switch (path) {
+            case "/api/auth/login" -> adminLogin(ex, req);
+            case "/api/auth/app-login" -> appLogin(ex, req);
+            case "/api/auth/register" -> appRegister(ex, req);
+            case "/api/auth/logout" -> logout(ex);
+            case "/api/auth/me" -> me(ex);
+            case "/api/auth/consent/revoke" -> revoke(ex);
+            case "/api/dashboard/doctor" -> dashboard(ex, true);
+            case "/api/dashboard/operation" -> dashboard(ex, false);
+            default -> HttpUtil.json(ex, 404, HttpUtil.error("NO_SUCH_API"));
+        }
+    }
+
+    private static void adminLogin(HttpExchange ex, Map<String, Object> req) throws IOException {
+        String username = Json.string(req, "username", "").trim();
+        String password = Json.string(req, "password", "");
+        String ip = HttpUtil.ip(ex);
+        if (username.isEmpty() || password.isEmpty()) {
+            HttpUtil.json(ex, 400, HttpUtil.error("账号和密码不能为空"));
+            return;
+        }
+        String locked = THROTTLE.lock(ip);
+        if (locked != null) {
+            HttpUtil.json(ex, 429, HttpUtil.error(locked));
+            return;
+        }
+        AuthStore.Result r = store.adminLogin(username, password, ip);
+        if (!r.ok()) {
+            THROTTLE.fail(ip);
+            HttpUtil.json(ex, 401, HttpUtil.error(reason(r.reason())));
+            return;
+        }
+        THROTTLE.clear(ip);
+        issue(ex, r.principal());
+    }
+
+    private static void appLogin(HttpExchange ex, Map<String, Object> req) throws IOException {
+        String account = Json.string(req, "account", "").trim();
+        String password = Json.string(req, "password", "");
+        boolean consent = Json.bool(req, "consent");
+        String ip = HttpUtil.ip(ex);
+        if (account.isEmpty() || password.isEmpty()) {
+            HttpUtil.json(ex, 400, HttpUtil.error("账号和密码不能为空"));
+            return;
+        }
+        AuthStore.Result r = store.appLogin(account, password, consent, policy, ip);
+        if (!r.ok()) {
+            HttpUtil.json(ex, consent ? 401 : 403, HttpUtil.error(reason(r.reason())));
+            return;
+        }
+        issue(ex, r.principal());
+    }
+
+    private static void appRegister(HttpExchange ex, Map<String, Object> req) throws IOException {
+        String account = Json.string(req, "account", "").trim();
+        String password = Json.string(req, "password", "");
+        String name = Json.string(req, "displayName", "");
+        boolean consent = Json.bool(req, "consent");
+        String ip = HttpUtil.ip(ex);
+        if (account.isEmpty() || password.length() < 6) {
+            HttpUtil.json(ex, 400, HttpUtil.error("账号不能为空，密码至少 6 位"));
+            return;
+        }
+        if (!consent) {
+            HttpUtil.json(ex, 403, HttpUtil.error("必须同意数据上传说明才能注册"));
+            return;
+        }
+        AuthStore.Result r = store.appRegister(account, password, name, true, policy, ip);
+        if (!r.ok()) {
+            HttpUtil.json(ex, 409, HttpUtil.error(reason(r.reason())));
+            return;
+        }
+        issue(ex, r.principal());
+    }
+
+    private static void issue(HttpExchange ex, Principal p) throws IOException {
+        String token = sessions.create(p);
+        ex.getResponseHeaders().add("Set-Cookie", HttpUtil.COOKIE + "=" + token
+                + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + (720 * 60));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("ok", true);
+        data.put("token", token);
+        data.put("userId", p.id());
+        data.put("account", p.account());
+        data.put("name", p.name());
+        data.put("role", p.role());
+        data.put("consentVersion", p.consentVersion());
+        HttpUtil.json(ex, 200, data);
+    }
+
+    private static void logout(HttpExchange ex) throws IOException {
+        sessions.invalidate(HttpUtil.cookie(ex, HttpUtil.COOKIE));
+        ex.getResponseHeaders().add("Set-Cookie", HttpUtil.COOKIE + "=; Path=/; HttpOnly; Max-Age=0");
+        HttpUtil.json(ex, 200, Map.of("ok", true));
+    }
+
+    private static void me(HttpExchange ex) throws IOException {
+        Principal p = current(ex);
+        if (p == null) {
+            HttpUtil.json(ex, 401, HttpUtil.error("未登录"));
+            return;
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ok", true);
+        m.put("userId", p.id());
+        m.put("account", p.account());
+        m.put("name", p.name());
+        m.put("role", p.role());
+        m.put("userType", p.userType());
+        m.put("consentVersion", p.consentVersion());
+        HttpUtil.json(ex, 200, m);
+    }
+
+    private static void revoke(HttpExchange ex) throws IOException {
+        Principal p = current(ex);
+        if (p == null || !"APP".equals(p.userType())) {
+            HttpUtil.json(ex, 401, HttpUtil.error("需要 App 登录态"));
+            return;
+        }
+        store.revokeConsent(p, HttpUtil.ip(ex));
+        HttpUtil.json(ex, 200, Map.of("ok", true, "revoked", true));
+    }
+
+    private static void dashboard(HttpExchange ex, boolean doctor) throws IOException {
+        Principal p = current(ex);
+        if (p == null) {
+            HttpUtil.json(ex, 401, HttpUtil.error("未登录"));
+            return;
+        }
+        if (doctor ? !p.canViewDoctor() : !p.canViewOperation()) {
+            HttpUtil.json(ex, 403, HttpUtil.error("当前角色无权访问该看板"));
+            return;
+        }
+        HttpUtil.json(ex, 200, doctor ? DashboardData.doctor() : DashboardData.operation());
+    }
+
+    private static Principal current(HttpExchange ex) {
+        String token = HttpUtil.cookie(ex, HttpUtil.COOKIE);
+        if (token == null || token.isEmpty()) {
+            String auth = ex.getRequestHeaders().getFirst("Authorization");
+            if (auth != null && auth.startsWith("Bearer ")) token = auth.substring(7).trim();
+        }
+        return sessions.get(token);
+    }
+
+    private static void page(HttpExchange ex, String path) throws IOException {
+        String page = switch (path) {
+            case "/", "/login", "/login.html" -> "login.html";
+            case "/doctor", "/doctor.html" -> "doctor.html";
+            case "/operation", "/operation.html" -> "operation.html";
+            default -> null;
+        };
+        if (page != null) {
+            if (!page.equals("login.html")) {
+                Principal p = current(ex);
+                boolean allowed = page.equals("doctor.html")
+                        ? p != null && p.canViewDoctor()
+                        : p != null && p.canViewOperation();
+                if (!allowed) {
+                    HttpUtil.redirect(ex, "/login?next=" + path);
+                    return;
+                }
+            }
+            HttpUtil.file(ex, webDir, page);
+            return;
+        }
+        if (path.startsWith("/assets/")) {
+            HttpUtil.file(ex, webDir, path.substring(1));
+            return;
+        }
+        HttpUtil.html(ex, 404, "<h1>404 Not Found</h1>");
+    }
+
+    private static String reason(String code) {
+        if (code == null) return "登录失败";
+        return switch (code) {
+            case "BAD_PASSWORD", "BAD_CREDENTIAL" -> "账号或密码错误";
+            case "NO_ACCOUNT" -> "账号不存在";
+            case "NO_CONSENT" -> "请先同意数据上传说明";
+            case "ACCOUNT_EXISTS" -> "账号已存在";
+            case "DISABLED" -> "账号已停用";
+            default -> code.startsWith("DB_ERROR") ? "数据库不可用：" + code : code;
+        };
+    }
+
+    /** 极简登录频率限制：同一 IP 连续失败 5 次后锁定 5 分钟。 */
+    private static final class Throttle {
+        private final Map<String, Integer> failures = new ConcurrentHashMap<>();
+        private final Map<String, Long> lockedUntil = new ConcurrentHashMap<>();
+
+        String lock(String ip) {
+            Long until = lockedUntil.get(ip);
+            if (until != null) {
+                if (System.currentTimeMillis() < until) return "尝试次数过多，请稍后再试（5 分钟）";
+                lockedUntil.remove(ip);
+                failures.remove(ip);
+            }
+            return null;
+        }
+
+        void fail(String ip) {
+            int n = failures.merge(ip, 1, Integer::sum);
+            if (n >= 5) {
+                lockedUntil.put(ip, System.currentTimeMillis() + 5 * 60_000L);
+                failures.remove(ip);
+            }
+        }
+
+        void clear(String ip) {
+            failures.remove(ip);
+            lockedUntil.remove(ip);
+        }
+    }
+}
