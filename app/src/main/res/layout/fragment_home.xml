@@ -701,5 +701,227 @@
                 android:textSize="@dimen/text_body_sm" />
         </LinearLayout>
 
+        <!-- ===== 数据看板：原「数据」Tab 内容，日/周/月真实统计 ===== -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_14"
+            android:background="@drawable/bg_card_white"
+            android:orientation="vertical"
+            android:padding="@dimen/card_padding">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/data_board"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/text_body"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvRangeSub"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_4"
+                android:text="@string/common_na"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/text_body_sm" />
+
+            <!-- 日 / 周 / 月 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_12"
+                android:background="@drawable/bg_pill_gray"
+                android:orientation="horizontal"
+                android:padding="@dimen/space_4">
+
+                <TextView
+                    android:id="@+id/seg_day"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_pill_primary_light"
+                    android:gravity="center"
+                    android:paddingTop="@dimen/space_8"
+                    android:paddingBottom="@dimen/space_8"
+                    android:text="@string/seg_day"
+                    android:textColor="@color/primary"
+                    android:textSize="@dimen/text_body_sm"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/seg_week"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:paddingTop="@dimen/space_8"
+                    android:paddingBottom="@dimen/space_8"
+                    android:text="@string/seg_week"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="@dimen/text_body_sm" />
+
+                <TextView
+                    android:id="@+id/seg_month"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:paddingTop="@dimen/space_8"
+                    android:paddingBottom="@dimen/space_8"
+                    android:text="@string/seg_month"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="@dimen/text_body_sm" />
+            </LinearLayout>
+
+            <!-- 四项统计：第一行 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_12"
+                android:baselineAligned="false"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="@dimen/space_8"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_card_white"
+                    android:orientation="vertical"
+                    android:padding="@dimen/space_12">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/datav2_avg"
+                        android:textColor="@color/text_tertiary"
+                        android:textSize="@dimen/text_micro" />
+
+                    <TextView
+                        android:id="@+id/tvDataAvg"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_8"
+                        android:text="@string/common_na"
+                        android:textColor="@color/text_primary"
+                        android:textSize="@dimen/text_h3"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_card_white"
+                    android:orientation="vertical"
+                    android:padding="@dimen/space_12">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/datav2_posture"
+                        android:textColor="@color/text_tertiary"
+                        android:textSize="@dimen/text_micro" />
+
+                    <TextView
+                        android:id="@+id/tvDataPosture"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_8"
+                        android:text="@string/common_na"
+                        android:textColor="@color/text_primary"
+                        android:textSize="@dimen/text_h3"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 四项统计：第二行 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_8"
+                android:baselineAligned="false"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="@dimen/space_8"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_card_white"
+                    android:orientation="vertical"
+                    android:padding="@dimen/space_12">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/datav2_flex"
+                        android:textColor="@color/text_tertiary"
+                        android:textSize="@dimen/text_micro" />
+
+                    <TextView
+                        android:id="@+id/tvDataFlex"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_8"
+                        android:text="@string/common_na"
+                        android:textColor="@color/text_primary"
+                        android:textSize="@dimen/text_h3"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_card_white"
+                    android:orientation="vertical"
+                    android:padding="@dimen/space_12">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/datav2_active"
+                        android:textColor="@color/text_tertiary"
+                        android:textSize="@dimen/text_micro" />
+
+                    <TextView
+                        android:id="@+id/tvDataActive"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_8"
+                        android:text="@string/common_na"
+                        android:textColor="@color/text_primary"
+                        android:textSize="@dimen/text_h3"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_12"
+                android:text="@string/datav2_trend"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/text_body_sm"
+                android:textStyle="bold" />
+
+            <com.example.tendonai.widget.TrendBarsView
+                android:id="@+id/trendBars"
+                android:layout_width="match_parent"
+                android:layout_height="170dp"
+                android:layout_marginTop="@dimen/space_8" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_4"
+                android:text="@string/datav2_note"
+                android:textColor="@color/text_tertiary"
+                android:textSize="@dimen/text_micro" />
+        </LinearLayout>
+
     </LinearLayout>
 </ScrollView>

@@ -30,6 +30,8 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
     private static final float RING_MAX_DEG = 90f;
 
     private MetricsStore store;
+    /** 原「数据」Tab 的内容，作为首页底部的看板区块。 */
+    private HomeDataBoard dataBoard;
 
     private CircularProgressIndicator ringAngle;
     private View dotLink;
@@ -109,6 +111,9 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
         view.findViewById(R.id.btnGuide).setOnClickListener(v ->
                 startActivity(new android.content.Intent(getContext(),
                         com.example.tendonai.GuideActivity.class)));
+
+        // 原数据页：日/周/月趋势，复用首页已有的 MetricsStore 与同一条刷新心跳。
+        dataBoard = new HomeDataBoard(view, requireContext(), MetricsStore.get(requireContext()));
     }
 
     @Override
@@ -236,6 +241,9 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
             tvAdvice0.setText(R.string.common_na);
             tvAdvice1.setText(R.string.common_na);
         }
+
+        // 首页底部看板跟随同一帧数据刷新，不单独注册 Observer。
+        if (dataBoard != null) dataBoard.render(m);
     }
 
     /** 0 合理 / 1 需留意 / 2 不良 → 文案。 */
