@@ -11,12 +11,21 @@
 | `server/` | Java 后端：登录授权、医生工作台、运营中心、MySQL 数据层 | JDK 17, `com.sun.net.httpserver`, JDBC，零第三方依赖 |
 | `hardware/` | ESP32-C3 双 MPU6050 腕关节姿态固件，100Hz 融合、50Hz BLE 回传 | PlatformIO, Arduino, NimBLE |
 
+> `Android_app/esp32/` 是合并前的旧版固件（多文件拆分），已标 `ARCHIVED.md`，只作对照，固件一律改 `hardware/`。
+
 ## 开发约定
 
 1. **只在这里改代码。** `D:\Codes\TendonAI`、`D:\Codes\TendonAI-Backend` 是合并前的历史仓库，
    已归档为只读，不再提交任何改动；需要旧历史时用 `git log` 查本仓库的合并提交即可。
 2. 跨端改动放在同一个提交里（例如「后端加接口 + 安卓端调用」），避免只改一半。
 3. 提交信息用中文，前缀分类：`feat` / `fix` / `docs` / `chore`，必要时在正文写清影响端。
+
+## 运行环境
+
+- **JDK 17**：放在仓库内 `.tools\jdk17\jdk-*`（已被 `.gitignore` 忽略，不入库）。
+  两个 bat 都用相对路径自动探测 `..\.tools\jdk17`，找不到才回退 `JAVA_HOME`，**不用手配环境变量**。
+- **Android SDK**：`Android_app\local.properties` 里是本机 SDK 路径，换机器需要改这一行（不纳入版本控制）。
+- 所有脚本只用 `%~dp0` / `..\` 这类相对路径，仓库整体搬到别的盘符也能直接跑。
 
 ## 快速开始
 
@@ -35,12 +44,13 @@ start.bat                 :: 默认 config.demo.properties，端口 8080
 
 ### 安卓端
 
-```bash
+```bat
 cd Android_app
-./gradlew assembleDebug          # 产物 app/build/outputs/apk/debug/
+build.bat                        :: 默认 assembleDebug，自动带上仓库内 JDK 17
+build.bat clean assembleDebug    :: 需要别的任务就往后传参数
 ```
 
-`local.properties` 里的 SDK 路径是本机配置，不纳入版本控制。
+产物在 `app/build/outputs/apk/debug/`。也可以直接用 `gradlew.bat`，但要自己设好 `JAVA_HOME`。
 
 ### 固件
 
