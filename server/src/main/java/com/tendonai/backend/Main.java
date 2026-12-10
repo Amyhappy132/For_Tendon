@@ -45,11 +45,34 @@ public final class Main {
         server.setExecutor(Executors.newFixedThreadPool(Math.max(4, Runtime.getRuntime().availableProcessors())));
         server.start();
         System.out.println("TendonAI backend started: http://localhost:" + port);
-        System.out.println("  登录页   http://localhost:" + port + "/login");
-        System.out.println("  医生端   http://localhost:" + port + "/doctor");
-        System.out.println("  运营端   http://localhost:" + port + "/operation");
-        System.out.println("  存储模式 " + (memory ? "memory(演示)" : "mysql")
-                + "，数据库 " + (DB.available() ? "可用" : "不可用"));
+        boolean zh = stdoutCanShowHan();
+        if (zh) {
+            System.out.println("  登录页   http://localhost:" + port + "/login");
+            System.out.println("  医生端   http://localhost:" + port + "/doctor");
+            System.out.println("  运营端   http://localhost:" + port + "/operation");
+            System.out.println("  存储模式 " + (memory ? "memory(演示)" : "mysql")
+                    + "，数据库 " + (DB.available() ? "可用" : "不可用"));
+        } else {
+            // 控制台代码页（如 437/1252）无法编码汉字，System.out 会把每个汉字替换成 '?'，
+            // 与其打出一排问号，不如退回英文，保证信息可读。
+            System.out.println("  Login     http://localhost:" + port + "/login");
+            System.out.println("  Doctor    http://localhost:" + port + "/doctor");
+            System.out.println("  Operation http://localhost:" + port + "/operation");
+            System.out.println("  Store     " + (memory ? "memory(demo)" : "mysql")
+                    + ", database " + (DB.available() ? "ok" : "unavailable"));
+        }
+    }
+
+    /** 当前控制台能否真正显示汉字：看 System.out 实际使用的字符集能否编码中文。 */
+    private static boolean stdoutCanShowHan() {
+        String name = System.getProperty("sun.stdout.encoding");
+        if (name == null) name = System.getProperty("native.encoding");
+        if (name == null) name = System.getProperty("file.encoding", "UTF-8");
+        try {
+            return java.nio.charset.Charset.forName(name).newEncoder().canEncode("登录页");
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static void handle(HttpExchange ex) throws IOException {
