@@ -1,0 +1,24 @@
+# 根级忽略：只管跨端通用的垃圾文件。
+# 各子项目另有自己的 .gitignore（Android_app/、server/、hardware/），规则更细。
+
+# ---------- 系统垃圾 ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+*~
+
+# ---------- 编译产物 ----------
+build/
+out/
+.gradle/
+.pio/
+.pioenvs/
+*.class
+*.apk
+*.aab
+
+# ---------- 运行时 / 临时 ----------
+*.log
+*.7z
+*-cookie
+.tools/

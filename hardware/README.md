@@ -4,7 +4,7 @@
 前臂（近端）与手背（远端），ESP32-C3 本地以 100Hz 融合、50Hz 通过 BLE 回传。
 
 ```
-esp32/
+hardware/
 ├── platformio.ini        board=esp32-c3-devkitm-1，依赖 h2zero/NimBLE-Arduino
 ├── src/main.cpp          采集 → 融合 → 关节角 → BLE 回传/指令解析
 ├── tools/
