@@ -14,10 +14,12 @@ lib/mysql-connector-j-*.jar MySQL 8 驱动
 sql/tendonai_schema.sql     从 TendonAI 项目复制的腕部逐帧/风险表结构
 sql/backend_auth.sql        后端扩展表：admin_user / app_credential / login_audit / user_profile
 src/main/java/...           服务端源码
-web/login.html              登录页（控制台 + App 两种入口）
+web/login.html              登录页（医生 / 运营人员入口，不面向患者）
 web/doctor.html             医生工作台（需 DOCTOR/ADMIN）
 web/operation.html          数据运营中心（需 ADMIN）
 ```
+
+三页共用 `web/assets/app.css` 与 `web/assets/common.js`（含 SVG 折线图、环形图），无第三方前端依赖，离线可用。
 
 ## 快速启动
 
@@ -34,8 +36,8 @@ bash run.sh config.demo.properties
 
 打开 http://localhost:8080/login
 
-- 控制台：`admin / admin123`
-- App：`patient@tendonai.cn / 123456`（也可在登录页直接注册新账号）
+- 控制台：`admin / admin123`（ADMIN，可进运营中心与医生工作台）
+- App 账号不在网页登录，改由 Android 端调用 `/api/auth/app-login`；演示模式内存里预置了 `patient@tendonai.cn / 123456` 供接口联调
 
 演示模式数据存内存，重启清空；用于验证登录、授权勾选、角色权限和页面。
 

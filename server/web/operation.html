@@ -8,74 +8,174 @@
 </head>
 <body>
 <div class="wrap">
-  <div class="topbar">
-    <div>
-      <h1>腱鞘炎智能护腕 · 数据运营中心 <span class="tag">ADMIN</span></h1>
-      <div class="meta">TENOSYNOVITIS SMART WRISTBAND · OPERATION CENTER · <span id="updated"></span></div>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">腱</div>
+      <div class="brand-text">
+        <strong>TendonAI 医护平台</strong>
+        <span>Operation Center</span>
+      </div>
     </div>
+    <nav class="nav">
+      <a href="/operation" class="active">运营中心</a>
+      <a href="/doctor">医生端</a>
+    </nav>
     <div class="actions">
-      <a class="btn" href="/doctor">医生端</a>
-      <button class="btn" onclick="logout()">退出登录</button>
+      <div class="user-chip">
+        <div class="avatar" id="chipAvatar">管</div>
+        <div class="who"><b id="chipName">加载中</b><span>ADMIN</span></div>
+      </div>
+      <button class="ghost-btn" onclick="logout()">退出登录</button>
+    </div>
+  </header>
+
+  <div class="page-head">
+    <div>
+      <div class="kicker">Tenosynovitis Smart Wristband · Operation Center</div>
+      <h1>腱鞘炎智能护腕 · 数据运营中心</h1>
+    </div>
+    <div class="head-meta">
+      <span class="live-dot"></span>实时数据 <span id="updated">—</span>
     </div>
   </div>
 
-  <div id="root" class="loading">正在加载运营数据…</div>
+  <div id="root"><div class="loading">正在加载运营数据…</div></div>
   <p class="note" id="sourceNote"></p>
+  <div class="footer">
+    <span>TendonAI 腱鞘炎智能护腕</span>
+    <span>运营中心仅做聚合统计</span>
+    <span>数据每 5 分钟刷新</span>
+  </div>
 </div>
 
 <script src="/assets/common.js"></script>
 <script>
   const $ = id => document.getElementById(id);
+  const ICONS = {
+    users: '<svg viewBox="0 0 24 24"><path d="M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1"/><circle cx="9" cy="7" r="3.2"/><path d="M22 19v-1a4 4 0 0 0-3-3.87"/></svg>',
+    device: '<svg viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="16" rx="3"/><path d="M10 8h4"/></svg>',
+    signal: '<svg viewBox="0 0 24 24"><path d="M4 20v-4"/><path d="M9 20v-8"/><path d="M14 20V8"/><path d="M19 20V4"/></svg>',
+    chat: '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-6a8 8 0 0 1 8-8h2a8 8 0 0 1 8 3z"/></svg>',
+    pulse: '<svg viewBox="0 0 24 24"><path d="M3 12h4l2-5 3 10 2-5h7"/></svg>',
+    doctor: '<svg viewBox="0 0 24 24"><path d="M6 3v5a4 4 0 0 0 8 0V3"/><path d="M10 12v3a5 5 0 0 0 10 0v-2"/><circle cx="20" cy="11" r="2"/></svg>'
+  };
+  const UNIT = { '累计患者': '人', '在网设备': '台', '设备在线率': '', '今日答疑': '条', '平均依从率': '', '活跃医生': '人' };
+  const ICON_KEY = ['users', 'device', 'signal', 'chat', 'pulse', 'doctor'];
+
   (async function () {
     const me = await guard('ADMIN');
     if (!me) return;
+
+    $('chipName').textContent = me.name || me.account;
+    $('chipAvatar').textContent = initials(me.name || me.account);
+
     const r = await api('/api/dashboard/operation');
     if (r.status !== 200) {
-      $('root').textContent = r.data.error || '数据加载失败';
+      $('root').innerHTML = `<div class="card"><div class="empty">${escapeHtml(r.data.error || '数据加载失败')}</div></div>`;
       return;
     }
     const d = r.data;
-    $('updated').textContent = d.updated;
+    $('updated').textContent = d.updated || '';
     $('sourceNote').textContent = sourceNote(d.source);
 
+    const statCard = (x, i) => {
+      const unit = UNIT[x.label] || '';
+      const isPct = typeof x.value === 'string' && x.value.includes('%');
+      return `<div class="card kpi">
+        <div class="kpi-top"><span class="kpi-icon">${ICONS[ICON_KEY[i] || 'pulse']}</span>${escapeHtml(x.label)}</div>
+        <div class="kpi-value">${isPct ? escapeHtml(x.value) : fmt(x.value)}${!isPct && unit ? `<small>${unit}</small>` : ''}</div>
+        <div class="kpi-foot">
+          <span class="delta ${deltaClass(x.delta, false)}">${escapeHtml(x.delta)}</span>
+          <span>较上月</span>
+        </div>
+      </div>`;
+    };
+
+    const dev = d.devices || {};
+    const online = numberOr(dev.online), offline = numberOr(dev.offline), inactive = numberOr(dev.inactive);
+    const devTotal = numberOr(dev.total) || (online + offline + inactive);
+
     $('root').innerHTML = `
-      <div class="grid stats">
-        ${d.stats.map(x => `<div class="card"><div class="stat-label">${escapeHtml(x.label)}</div>
-          <div class="stat-value">${fmt(x.value)}</div><span class="delta">${escapeHtml(x.delta)}</span></div>`).join('')}
-      </div>
+      <div class="grid stats stats-6">${d.stats.map(statCard).join('')}</div>
+
       <div class="grid cols">
-        <div class="card"><h3>患者增长趋势 <small>近 12 个月</small></h3><div class="bars" id="growth"></div></div>
-        <div class="card"><h3>患者康复阶段分布 <small>实时</small></h3>
-          <div class="stage-wrap" id="stages"><div class="donut"></div><div class="donut-center"></div><div class="legend"></div></div>
+        <div class="card span-8">
+          <div class="card-head">
+            <div><h3>患者增长趋势</h3><p>近 12 个月新增患者数</p></div>
+            <span class="head-right">单位：人</span>
+          </div>
+          <div id="growth"></div>
         </div>
-        <div class="card"><h3>患者地域分布 TOP 8</h3><div id="regions"></div></div>
-        <div class="card"><h3>设备在线状态 <small id="devTotal"></small></h3>
-          <div class="device-row" id="devices"></div>
+        <div class="card span-4">
+          <div class="card-head">
+            <div><h3>患者康复阶段分布</h3><p>实时</p></div>
+          </div>
+          <div class="donut-wrap" id="stages">
+            <div class="donut-box"><div class="donut"></div><div class="donut-center"></div></div>
+            <div class="legend"></div>
+          </div>
         </div>
-        <div class="card"><h3>实时告警 <small id="alertCount"></small></h3><ul class="list" id="alerts"></ul></div>
-        <div class="card"><h3>佩戴依从率趋势 <small>当前 ${escapeHtml(d.stats[4].value)}</small></h3><div class="bars" id="compliance"></div></div>
-        <div class="card"><h3>答疑量趋势 <small>今日 ${fmt(d.stats[3].value)} 条</small></h3><div class="bars" id="qa"></div></div>
+
+        <div class="card span-5">
+          <div class="card-head"><div><h3>患者地域分布 TOP 8</h3><p>按累计患者数排序</p></div><span class="head-right">全国</span></div>
+          <div id="regions"></div>
+        </div>
+
+        <div class="card span-3">
+          <div class="card-head"><div><h3>设备在线状态</h3><p>${fmt(devTotal)} 台在网</p></div></div>
+          <div class="device-summary"><b>${escapeHtml(dev.rate || '-')}</b><span>在线率</span></div>
+          <div class="device-list">
+            <div class="device-item"><span class="dot online"></span><span>在线</span><b>${fmt(online)}</b></div>
+            <div class="device-item"><span class="dot offline"></span><span>离线</span><b>${fmt(offline)}</b></div>
+            <div class="device-item"><span class="dot inactive"></span><span>待激活</span><b>${fmt(inactive)}</b></div>
+          </div>
+        </div>
+
+        <div class="card span-4">
+          <div class="card-head">
+            <div><h3>实时告警</h3><p>设备与患者异常</p></div>
+            <span class="pill warn">${(d.alerts || []).length} 条</span>
+          </div>
+          <ul class="timeline" id="alerts"></ul>
+        </div>
+
+        <div class="card span-6">
+          <div class="card-head">
+            <div><h3>佩戴依从率趋势</h3><p>近 7 天平均达标率</p></div>
+            <span class="head-right">当前 ${escapeHtml(d.stats[4] ? d.stats[4].value : '-')}</span>
+          </div>
+          <div id="compliance"></div>
+        </div>
+
+        <div class="card span-6">
+          <div class="card-head">
+            <div><h3>答疑量趋势</h3><p>近 7 天每日咨询量</p></div>
+            <span class="head-right">今日 ${fmt(d.stats[3] ? d.stats[3].value : 0)} 条</span>
+          </div>
+          <div id="qa"></div>
+        </div>
       </div>`;
 
-    bars($('growth'), d.growth);
+    lineChart($('growth'), d.growth, { unit: '', height: 248 });
     donut($('stages'), d.stages, '累计患者');
-    const maxRegion = Math.max(...d.regions.map(x => x.value), 1);
-    $('regions').innerHTML = d.regions.map((x, i) =>
-      `<div class="rank-row"><span class="name">${i + 1} ${escapeHtml(x.name)}</span>` +
-      `<span class="track"><span class="fill" style="width:${(x.value / maxRegion * 100).toFixed(1)}%"></span></span>` +
-      `<span class="num">${fmt(x.value)}</span></div>`).join('');
 
-    const dev = d.devices;
-    $('devTotal').textContent = `${fmt(dev.total)} 台在网 · 在线率 ${escapeHtml(dev.rate)}`;
-    $('devices').innerHTML = [
-      ['在线', dev.online], ['离线', dev.offline], ['待激活', dev.inactive]
-    ].map(([label, value]) => `<div class="device-chip"><b>${fmt(value)}</b><span>${label}</span></div>`).join('');
+    const maxRegion = Math.max(...(d.regions || []).map(x => numberOr(x.value)), 1);
+    $('regions').innerHTML = (d.regions || []).map((x, i) => `
+      <div class="rank-row">
+        <span class="rank-no">${i + 1}</span>
+        <span class="name">${escapeHtml(x.name)}</span>
+        <span class="track"><span class="fill" style="width:${(numberOr(x.value) / maxRegion * 100).toFixed(1)}%"></span></span>
+        <span class="num">${fmt(x.value)}</span>
+      </div>`).join('');
 
-    $('alertCount').textContent = `${d.alerts.length} 条`;
-    $('alerts').innerHTML = d.alerts.map(x =>
-      `<li><span>${escapeHtml(x.text)}</span><span class="time">${escapeHtml(x.time)}</span></li>`).join('');
-    bars($('compliance'), d.complianceTrend);
-    bars($('qa'), d.qaTrend);
+    $('alerts').innerHTML = (d.alerts || []).map((x, i) => {
+      const ok = /成功|完成|激活/.test(x.text);
+      return `<li class="${ok ? 'ok' : ''}"><span class="time">${escapeHtml(x.time)}</span>` +
+        `${escapeHtml(x.text)}</li>`;
+    }).join('');
+
+    lineChart($('compliance'), d.complianceTrend, { unit: '%', height: 210 });
+    lineChart($('qa'), d.qaTrend, { unit: '', height: 210 });
   })();
 </script>
 </body>

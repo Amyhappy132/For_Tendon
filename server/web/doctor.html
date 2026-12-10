@@ -8,72 +8,185 @@
 </head>
 <body>
 <div class="wrap">
-  <div class="topbar">
-    <div>
-      <h1>医生工作台 <span class="tag">DOCTOR</span></h1>
-      <div class="meta" id="whoami">加载中…</div>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">腱</div>
+      <div class="brand-text">
+        <strong>TendonAI 医护平台</strong>
+        <span>Clinical Console</span>
+      </div>
     </div>
+    <nav class="nav">
+      <a href="/doctor" class="active">工作台</a>
+      <a href="/operation" id="opLink" hidden>运营中心</a>
+    </nav>
     <div class="actions">
-      <a class="btn" id="opLink" href="/operation" hidden>数据运营中心</a>
-      <button class="btn" onclick="logout()">退出登录</button>
+      <div class="user-chip">
+        <div class="avatar" id="chipAvatar">医</div>
+        <div class="who"><b id="chipName">加载中</b><span id="chipRole">DOCTOR</span></div>
+      </div>
+      <button class="ghost-btn" onclick="logout()">退出登录</button>
+    </div>
+  </header>
+
+  <div class="page-head">
+    <div>
+      <div class="kicker">Doctor Workspace</div>
+      <h1>医生工作台</h1>
+    </div>
+    <div class="head-meta">
+      <span class="live-dot"></span><span id="headTime">数据加载中…</span>
     </div>
   </div>
 
-  <div id="root" class="loading">正在加载看板数据…</div>
+  <div id="root"><div class="loading">正在加载看板数据…</div></div>
   <p class="note" id="sourceNote"></p>
+  <div class="footer">
+    <span>TendonAI 腱鞘炎智能护腕</span>
+    <span>医生端仅可见在管患者数据</span>
+    <span>数据仅供临床参考，不替代诊断</span>
+  </div>
 </div>
 
 <script src="/assets/common.js"></script>
 <script>
   const $ = id => document.getElementById(id);
+  const ICONS = {
+    patients: '<svg viewBox="0 0 24 24"><path d="M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1"/><circle cx="9" cy="7" r="3.2"/><path d="M22 19v-1a4 4 0 0 0-3-3.87"/></svg>',
+    device: '<svg viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="16" rx="3"/><path d="M10 8h4"/></svg>',
+    chat: '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-6a8 8 0 0 1 8-8h2a8 8 0 0 1 8 3z"/></svg>',
+    alert: '<svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 9v5"/><path d="M12 17.5h.01"/></svg>'
+  };
+
   (async function () {
     const me = await guard('DOCTOR');
     if (!me) return;
-    $('whoami').textContent = `${me.name || me.account} · 最后登录会话有效`;
+
+    $('chipName').textContent = me.name || me.account;
+    $('chipRole').textContent = me.role === 'ADMIN' ? 'ADMIN' : 'DOCTOR';
+    $('chipAvatar').textContent = initials(me.name || me.account);
     if (me.role === 'ADMIN') $('opLink').hidden = false;
 
     const r = await api('/api/dashboard/doctor');
     if (r.status !== 200) {
-      $('root').textContent = r.data.error || '数据加载失败';
+      $('root').innerHTML = `<div class="card"><div class="empty">${escapeHtml(r.data.error || '数据加载失败')}</div></div>`;
       return;
     }
     const d = r.data;
+    const s = d.stats;
+    const doctor = d.doctor || {};
+    const todoCount = (d.todos || []).length;
+    const alertCount = (d.alerts || []).length;
+
+    const now = new Date();
+    $('headTime').textContent = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ` +
+      `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} · 实时同步`;
     $('sourceNote').textContent = sourceNote(d.source);
 
-    const s = d.stats;
-    $('root').innerHTML = `
-      <div class="grid stats">
-        <div class="card"><div class="stat-label">管理患者</div><div class="stat-value">${fmt(s.patients)}</div><span class="delta">${escapeHtml(s.patientsDelta)}</span></div>
-        <div class="card"><div class="stat-label">在戴护腕</div><div class="stat-value">${fmt(s.wearDevices)}</div><span class="delta">${escapeHtml(s.wearRate)}</span></div>
-        <div class="card"><div class="stat-label">待答问题</div><div class="stat-value">${fmt(s.pending)}</div><span class="delta down">${escapeHtml(s.pendingDelta)}</span></div>
-        <div class="card"><div class="stat-label">异常预警</div><div class="stat-value">${fmt(s.alerts)}</div><span class="delta down">需处理</span></div>
-      </div>
-      <div class="grid cols">
-        <div class="card"><h3>护腕佩戴依从率趋势 <small>近 7 天患者平均每日佩戴时长达标率</small></h3><div class="bars" id="compliance"></div></div>
-        <div class="card"><h3>患者康复阶段分布 <small>按当前阶段统计</small></h3>
-          <div class="stage-wrap" id="stages"><div class="donut"></div><div class="donut-center"></div><div class="legend"></div></div>
+    const kpi = (icon, label, value, unit, foot, deltaText, downIsBad) => `
+      <div class="card kpi">
+        <div class="kpi-top"><span class="kpi-icon">${ICONS[icon]}</span>${escapeHtml(label)}</div>
+        <div class="kpi-value">${fmt(value)}${unit ? `<small>${escapeHtml(unit)}</small>` : ''}</div>
+        <div class="kpi-foot">
+          ${deltaText ? `<span class="delta ${deltaClass(deltaText, downIsBad)}">${escapeHtml(deltaText)}</span>` : ''}
+          <span>${escapeHtml(foot)}</span>
         </div>
-        <div class="card"><h3>待办事项 <small>今日需要处理</small></h3><ul class="list" id="todos"></ul></div>
-        <div class="card"><h3>异常预警 <small>护腕监测到的异常数据</small></h3><ul class="list" id="alerts"></ul></div>
-      </div>
-      <div class="card" style="margin-top:16px"><h3>近期活跃患者 <small>按护腕数据最后同步时间排序</small></h3>
-        <div style="overflow-x:auto"><table>
-          <thead><tr><th>患者</th><th>诊断</th><th>康复阶段</th><th>护腕设备</th><th>佩戴时长</th><th>腕部活动度</th><th>状态</th></tr></thead>
-          <tbody id="patients"></tbody>
-        </table></div>
       </div>`;
 
-    bars(document.getElementById('compliance'), d.complianceTrend);
-    donut(document.getElementById('stages'), d.stages, '在管患者');
-    document.getElementById('todos').innerHTML = d.todos.map(x =>
-      `<li><span>${escapeHtml(x.text)}</span><span class="time">${escapeHtml(x.time)}</span></li>`).join('');
-    document.getElementById('alerts').innerHTML = d.alerts.map(x =>
-      `<li class="alert"><span><b>${escapeHtml(x.name)}</b> · ${escapeHtml(x.title)}<br><span class="time">${escapeHtml(x.detail)}</span></span><span class="time">${escapeHtml(x.time)}</span></li>`).join('');
-    document.getElementById('patients').innerHTML = d.patients.map(x =>
-      `<tr><td><b>${escapeHtml(x.name)}</b><br><span class="time">${escapeHtml(x.meta)}</span></td>` +
-      `<td>${escapeHtml(x.diagnosis)}</td><td>${escapeHtml(x.stage)}</td><td>${escapeHtml(x.device)}</td>` +
-      `<td><b>${escapeHtml(x.hours)}</b> h</td><td><b>${escapeHtml(x.rom)}</b>°</td>` +
-      `<td class="${x.status === '正常' ? 'ok-text' : 'warn-text'}">${escapeHtml(x.status)}</td></tr>`).join('');
+    $('root').innerHTML = `
+      <section class="doctor-hero">
+        <div class="avatar">${escapeHtml(initials(doctor.name || me.name))}</div>
+        <div class="who">
+          <b>${escapeHtml(doctor.name || me.name || me.account)}</b>
+          <span>${escapeHtml(doctor.title || '临床医师')}</span>
+          <div class="shift"><span class="live-dot"></span>今日在线 · 可接收咨询</div>
+        </div>
+        <div class="hero-side">
+          <div><b>${todoCount}</b><span>今日待办</span></div>
+          <div><b>${alertCount}</b><span>待处理预警</span></div>
+        </div>
+      </section>
+
+      <div class="grid stats">
+        ${kpi('patients', '管理患者', s.patients, '人', '在管患者总数', s.patientsDelta, false)}
+        ${kpi('device', '在戴护腕', s.wearDevices, '台', '佩戴比例', s.wearRate, true)}
+        ${kpi('chat', '待答问题', s.pending, '条', '来自患者咨询', s.pendingDelta, true)}
+        ${kpi('alert', '异常预警', s.alerts, '条', '需人工介入', '需处理', true)}
+      </div>
+
+      <div class="grid cols">
+        <div class="card span-8">
+          <div class="card-head">
+            <div><h3>护腕佩戴依从率趋势</h3><p>近 7 天患者平均每日佩戴时长达标率</p></div>
+            <span class="pill">较上周 +9.2%</span>
+          </div>
+          <div id="compliance"></div>
+        </div>
+        <div class="card span-4">
+          <div class="card-head"><div><h3>患者康复阶段分布</h3><p>按当前康复阶段统计</p></div></div>
+          <div class="donut-wrap" id="stages">
+            <div class="donut-box"><div class="donut"></div><div class="donut-center"></div></div>
+            <div class="legend"></div>
+          </div>
+        </div>
+
+        <div class="card span-6">
+          <div class="card-head">
+            <div><h3>待办事项</h3><p>今日需要处理的工作</p></div>
+            <span class="pill">${todoCount} 项待办</span>
+          </div>
+          <ul class="list" id="todos"></ul>
+        </div>
+
+        <div class="card span-6">
+          <div class="card-head">
+            <div><h3>异常预警</h3><p>护腕监测到的异常数据</p></div>
+            <span class="pill warn">${alertCount} 条预警</span>
+          </div>
+          <ul class="timeline" id="alerts"></ul>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <div class="card-head">
+          <div><h3>近期活跃患者</h3><p>按护腕数据最后同步时间排序</p></div>
+          <button class="link-btn" onclick="location.reload()">刷新列表</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th>患者</th><th>诊断</th><th>康复阶段</th><th>护腕设备</th>
+              <th>佩戴时长</th><th>腕部活动度</th><th>状态</th>
+            </tr></thead>
+            <tbody id="patients"></tbody>
+          </table>
+        </div>
+      </div>`;
+
+    lineChart($('compliance'), d.complianceTrend, { unit: '%', height: 236 });
+    donut($('stages'), d.stages, '在管患者');
+
+    $('todos').innerHTML = (d.todos || []).map(x =>
+      `<li><span class="todo-mark"></span>` +
+      `<span class="todo-text">${escapeHtml(x.text)}</span>` +
+      `<span class="time">${escapeHtml(x.time)}</span></li>`).join('');
+
+    $('alerts').innerHTML = (d.alerts || []).map(x =>
+      `<li><span class="time">${escapeHtml(x.time)}</span>` +
+      `<b>${escapeHtml(x.name)}</b> · ${escapeHtml(x.title || x.text || '')}` +
+      `<span class="detail">${escapeHtml(x.detail || '')}</span></li>`).join('');
+
+    $('patients').innerHTML = (d.patients || []).map(x => `
+      <tr>
+        <td><div class="cell-name"><div class="avatar">${escapeHtml(initials(x.name))}</div>
+          <div><b>${escapeHtml(x.name)}</b><span>${escapeHtml(x.meta)}</span></div></div></td>
+        <td>${escapeHtml(x.diagnosis)}</td>
+        <td>${escapeHtml(x.stage)}</td>
+        <td>${escapeHtml(x.device)}</td>
+        <td class="num-cell">${escapeHtml(x.hours)}<small>h</small></td>
+        <td class="num-cell">${escapeHtml(x.rom)}<small>°</small></td>
+        <td><span class="status ${x.status === '正常' ? '' : 'warn'}">${escapeHtml(x.status)}</span></td>
+      </tr>`).join('');
   })();
 </script>
 </body>
