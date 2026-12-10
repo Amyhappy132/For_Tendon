@@ -81,5 +81,47 @@
             android:textColor="@color/primary"
             android:textSize="@dimen/text_caption" />
 
+        <!-- 局域网主机：可选，勾选后账号与腕带数据同时写入 PC 三端共用的库 -->
+        <CheckBox
+            android:id="@+id/cbLan"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_6"
+            android:buttonTint="@color/primary"
+            android:text="@string/consult_lan_label"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/text_caption" />
+
+        <EditText
+            android:id="@+id/etLanHost"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="@dimen/space_10"
+            android:background="@drawable/bg_input"
+            android:hint="@string/consult_lan_host_hint"
+            android:importantForAutofill="no"
+            android:inputType="textUri"
+            android:paddingStart="@dimen/space_14"
+            android:paddingEnd="@dimen/space_14"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_tertiary"
+            android:textSize="@dimen/text_body" />
+
+        <EditText
+            android:id="@+id/etLanPair"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="@dimen/space_10"
+            android:background="@drawable/bg_input"
+            android:hint="@string/consult_lan_pair_hint"
+            android:importantForAutofill="no"
+            android:inputType="number"
+            android:maxLength="6"
+            android:paddingStart="@dimen/space_14"
+            android:paddingEnd="@dimen/space_14"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_tertiary"
+            android:textSize="@dimen/text_body" />
+
     </LinearLayout>
 </ScrollView>

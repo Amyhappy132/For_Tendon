@@ -6,6 +6,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
 
 import com.example.tendonai.ble.BleManager;
+import com.example.tendonai.data.DeviceReporter;
 import com.example.tendonai.data.MetricsStore;
 import com.example.tendonai.fragment.BandFragment;
 import com.example.tendonai.fragment.CommandFragment;
@@ -40,6 +41,9 @@ public class MainActivity extends AppCompatActivity {
 
         // 把指标仓库挂到 BLE 上：不管当前在哪个 Tab，都能持续累加 jointDeg
         MetricsStore.get(this).attach();
+
+        // 上次已接入局域网主机：直接恢复 1Hz 上报，不用再进咨询页触发一次
+        DeviceReporter.get(this).start();
 
         bottomNav = findViewById(R.id.bottom_nav);
         bottomNav.setOnItemSelectedListener(item -> {
@@ -78,6 +82,8 @@ public class MainActivity extends AppCompatActivity {
         super.onStop();
         // 退到后台时把当天的统计落盘
         MetricsStore.get(this).flush();
+        // 待上传样本赶紧发一次，别等攒够一批
+        DeviceReporter.get(this).flushAsync();
     }
 
     @Override
