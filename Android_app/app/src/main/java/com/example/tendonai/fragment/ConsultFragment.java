@@ -153,6 +153,14 @@ public class ConsultFragment extends Fragment {
         // 校验失败时不能让对话框自动消失，所以在 onShow 里自己接管 positive 按钮
         dialog.setOnShowListener(d -> {
             Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            Button negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+            // 弹窗按钮默认取 colorPrimary；浅/暗主题都强制成「实底 + 反色文字」，
+            // 避免夜间模式下深绿文字压在深灰弹窗上看不清。
+            positive.setBackgroundResource(R.drawable.bg_button_primary);
+            positive.setTextColor(ContextCompat.getColor(requireContext(), R.color.on_primary));
+            int pad = getResources().getDimensionPixelSize(R.dimen.space_10);
+            positive.setPadding(pad, 0, pad, 0);
+            negative.setTextColor(ContextCompat.getColor(requireContext(), R.color.primary));
             positive.setOnClickListener(v -> {
                 String a = account.getText().toString().trim();
                 String p = password.getText().toString();

@@ -30,6 +30,7 @@
             android:hint="@string/consult_account_hint"
             android:importantForAutofill="noExcludeDescendants"
             android:inputType="textEmailAddress"
+            android:textColorHint="@color/text_tertiary"
             android:paddingStart="@dimen/space_14"
             android:paddingEnd="@dimen/space_14"
             android:textColor="@color/text_primary"
@@ -44,6 +45,7 @@
             android:hint="@string/consult_password_hint"
             android:importantForAutofill="noExcludeDescendants"
             android:inputType="textPassword"
+            android:textColorHint="@color/text_tertiary"
             android:paddingStart="@dimen/space_14"
             android:paddingEnd="@dimen/space_14"
             android:textColor="@color/text_primary"
@@ -56,7 +58,8 @@
             android:layout_marginTop="@dimen/space_14"
             android:text="@string/consult_agree_label"
             android:textColor="@color/text_primary"
-            android:textSize="@dimen/text_caption" />
+            android:textSize="@dimen/text_caption"
+            android:buttonTint="@color/primary" />
 
         <TextView
             android:layout_width="match_parent"

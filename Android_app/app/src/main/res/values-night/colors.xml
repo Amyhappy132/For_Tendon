@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ===== 暗色主题：表面从深到浅分层，正文反白，品牌色提亮保证对比度 ===== -->
+    <color name="bg_app">#111514</color>
+    <color name="dialog_surface">#1B211F</color>
+    <color name="card_bg">#232A27</color>
+    <color name="card_bg_soft">#1F2522</color>
+    <color name="bottom_nav_bg">#151A18</color>
+
+    <!-- 品牌色提亮：在深色底上作为按钮文字/选中态才看得清 -->
+    <color name="primary">#6FC2A0</color>
+    <color name="primary_dark">#4E9A7B</color>
+    <color name="primary_light">#24483A</color>
+    <!-- 填充按钮用亮绿底，文字必须用深色 -->
+    <color name="on_primary">#0B1A14</color>
+    <color name="accent_green">#7ED0AD</color>
+    <color name="progress_green">#6FC2A0</color>
+    <color name="ring_track">#2C3732</color>
+    <color name="chip_green_bg">#24483A</color>
+    <color name="dot_green">#5FD39A</color>
+
+    <!-- 正文反白 -->
+    <color name="text_primary">#E8EDE9</color>
+    <color name="text_secondary">#B3BDB6</color>
+    <color name="text_tertiary">#8C9A91</color>
+
+    <color name="divider">#3A443E</color>
+    <color name="chip_gray">#2A302D</color>
+    <color name="bar_track">#313A35</color>
+
+    <!-- 中医 / 西医 / 警示：底色压暗，文字提亮 -->
+    <color name="tcm">#D7B67F</color>
+    <color name="tcm_bg">#3A3225</color>
+    <color name="tcm_bg2">#473B2A</color>
+    <color name="tcm_deep">#E5C58E</color>
+    <color name="west">#9DB4CB</color>
+    <color name="west_bg">#2A3440</color>
+    <color name="pain">#E58A72</color>
+    <color name="pain_bg">#452B26</color>
+
+    <color name="nav_selected">#6FC2A0</color>
+    <color name="nav_unselected">#8B958E</color>
+</resources>
