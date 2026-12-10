@@ -23,6 +23,8 @@ public final class ConsultSession {
     private static final String KEY_LOGIN_AT = "login_at";
     private static final String KEY_CONSENT_VER = "consent_version";
     private static final String KEY_CONSENT_AT = "consent_at";
+    private static final String KEY_TOKEN = "token";
+    private static final String KEY_NAME = "display_name";
 
     private final SharedPreferences prefs;
 
@@ -43,6 +45,30 @@ public final class ConsultSession {
         return prefs.getString(KEY_USER, "");
     }
 
+    /** 后端签发的 Bearer token；本地降级登录时为空，资料无法同步。 */
+    public String token() {
+        return prefs.getString(KEY_TOKEN, "");
+    }
+
+    public boolean hasToken() {
+        return !token().isEmpty();
+    }
+
+    /** 后端返回的姓名（资料页修改后会更新）；没有就回落到账号。 */
+    public String displayName() {
+        String n = storedName();
+        return n.isEmpty() ? user() : n;
+    }
+
+    /** 只取存下来的姓名，不回落账号——资料页要区分「没填名字」和「名字等于账号」。 */
+    public String storedName() {
+        return prefs.getString(KEY_NAME, "");
+    }
+
+    public void setName(String name) {
+        prefs.edit().putString(KEY_NAME, name == null ? "" : name).apply();
+    }
+
     public long loginAt() {
         return prefs.getLong(KEY_LOGIN_AT, 0L);
     }
@@ -59,14 +85,24 @@ public final class ConsultSession {
         return prefs.getLong(KEY_CONSENT_AT, 0L);
     }
 
-    /** 记录一次「登录即同意上传」；仅在用户勾选同意后调用。 */
+    /** 记录一次「登录即同意上传」；仅在用户勾选同意且登录成功后调用。 */
     public void login(String account, String policyVersion) {
+        login(account, policyVersion, "", "");
+    }
+
+    /**
+     * 完整登录：同时保存后端 token 与姓名。
+     * token 为空表示后端不可达，本次是本地降级登录，资料只留本机。
+     */
+    public void login(String account, String policyVersion, String token, String name) {
         long now = System.currentTimeMillis();
         prefs.edit()
                 .putString(KEY_USER, account)
                 .putLong(KEY_LOGIN_AT, now)
                 .putString(KEY_CONSENT_VER, policyVersion)
                 .putLong(KEY_CONSENT_AT, now)
+                .putString(KEY_TOKEN, token == null ? "" : token)
+                .putString(KEY_NAME, name == null ? "" : name)
                 .apply();
     }
 
@@ -75,6 +111,8 @@ public final class ConsultSession {
         prefs.edit()
                 .remove(KEY_USER)
                 .remove(KEY_LOGIN_AT)
+                .remove(KEY_TOKEN)
+                .remove(KEY_NAME)
                 .apply();
     }
 }

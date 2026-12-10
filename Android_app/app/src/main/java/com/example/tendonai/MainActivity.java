@@ -11,15 +11,16 @@ import com.example.tendonai.fragment.BandFragment;
 import com.example.tendonai.fragment.CommandFragment;
 import com.example.tendonai.fragment.ConsultFragment;
 import com.example.tendonai.fragment.HomeFragment;
+import com.example.tendonai.fragment.ProfileFragment;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 /**
- * 4 个 Tab 的宿主 Activity。
+ * 5 个 Tab 的宿主 Activity。
  *
- * 导航顺序：首页 / 理疗 / 手环连接 / 咨询
- *   - 原来的「我的」已移除；
- *   - 原第 4 位「数据」已改成「咨询」（登录 + AI / 人工同一会话）；
- *   - 原来的第 2 位改成「指令发送」（现为「理疗」）。
+ * 导航顺序：首页 / 理疗 / 手环连接 / 咨询 / 我的
+ *   - 原第 2 位「指令发送」现为「理疗」；
+ *   - 第 4 位「数据」改成「咨询」（登录 + AI / 人工同一会话）；
+ *   - 最右新增「我的」，用于编辑姓名等个人资料并同步云端。
  *
  * 这里只负责切页面 + 把 MetricsStore 挂到 BLE 上，
  * 业务数据全部由各 Fragment 从 MetricsStore 取。
@@ -99,6 +100,13 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** 「我的」页未登录时点「去登录」，直接落到咨询页的登录入口。 */
+    public void openConsultTab() {
+        if (bottomNav != null) {
+            bottomNav.setSelectedItemId(R.id.nav_consult);
+        }
+    }
+
     /** 根据底部导航 id 切换 Fragment。 */
     private boolean selectFragment(int itemId) {
         if (isFinishing() || isDestroyed()) return false;
@@ -113,6 +121,8 @@ public class MainActivity extends AppCompatActivity {
             openPickerOnBand = false;
         } else if (itemId == R.id.nav_consult) {
             fragment = new ConsultFragment();
+        } else if (itemId == R.id.nav_profile) {
+            fragment = new ProfileFragment();
         } else {
             return false;
         }

@@ -20,6 +20,9 @@
         tools:targetApi="s" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
+    <!-- 登录 / 用户资料同步走 Java 后端 HTTP 接口 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- 声明使用 BLE 硬件（required=false 便于在无 BLE 设备上仍能安装） -->
     <uses-feature
         android:name="android.hardware.bluetooth_le"
@@ -31,7 +34,8 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.TendonAI">
+        android:theme="@style/Theme.TendonAI"
+        android:usesCleartextTraffic="true"><!-- 当前后端是 http，联调必需；上线换 https 后请删掉 -->
 
         <!-- ===== 首页 / Home (hosts the bottom navigation) ===== -->
         <activity

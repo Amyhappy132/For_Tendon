@@ -3,6 +3,7 @@ package com.tendonai.backend.store;
 import com.tendonai.backend.DB;
 import com.tendonai.backend.Password;
 import com.tendonai.backend.Principal;
+import com.tendonai.backend.Profile;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -142,6 +143,64 @@ public final class MysqlAuthStore implements AuthStore {
                     0, "app_revoke", ip);
         } catch (SQLException e) {
             System.err.println("[warn] 记录撤回授权失败: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public Profile loadProfile(Principal p) {
+        try (Connection c = DB.connection();
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT u.display_name,up.gender,up.age,up.height_cm,up.weight_kg,"
+                             + "up.dominant_hand,up.updated_at "
+                             + "FROM app_user u LEFT JOIN user_profile up ON up.user_id=u.id WHERE u.id=?")) {
+            ps.setLong(1, p.id());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                return new Profile(rs.getString("display_name"),
+                        rs.getInt("gender"), rs.getInt("age"), rs.getInt("height_cm"),
+                        rs.getInt("weight_kg"), rs.getInt("dominant_hand"),
+                        rs.getString("updated_at"));
+            }
+        } catch (SQLException e) {
+            System.err.println("[warn] 读取用户资料失败: " + e.getMessage());
+            return null;
+        }
+    }
+
+    @Override
+    public String saveProfile(Principal p, Profile profile) {
+        Connection c = null;
+        try {
+            c = DB.connection();
+            c.setAutoCommit(false);
+            try (PreparedStatement ps = c.prepareStatement(
+                    "UPDATE app_user SET display_name=? WHERE id=?")) {
+                ps.setString(1, profile.name());
+                ps.setLong(2, p.id());
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = c.prepareStatement(
+                    "INSERT INTO user_profile(user_id,gender,age,height_cm,weight_kg,dominant_hand) "
+                            + "VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE gender=VALUES(gender),"
+                            + "age=VALUES(age),height_cm=VALUES(height_cm),weight_kg=VALUES(weight_kg),"
+                            + "dominant_hand=VALUES(dominant_hand),updated_at=CURRENT_TIMESTAMP(3)")) {
+                ps.setLong(1, p.id());
+                ps.setInt(2, profile.gender());
+                ps.setInt(3, profile.age());
+                ps.setInt(4, profile.heightCm());
+                ps.setInt(5, profile.weightKg());
+                ps.setInt(6, profile.dominantHand());
+                ps.executeUpdate();
+            }
+            c.commit();
+            return null;
+        } catch (SQLException e) {
+            try {
+                if (c != null) c.rollback();
+            } catch (SQLException ignored) {}
+            return "DB_ERROR:" + e.getMessage();
+        } finally {
+            close(c);
         }
     }
 

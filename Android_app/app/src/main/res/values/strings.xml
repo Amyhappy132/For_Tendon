@@ -533,6 +533,7 @@
     <string name="consult_transfer">转人工 ›</string>
     <string name="consult_cloud_offline">云端未接入 · 消息仅保存在本机</string>
     <string name="consult_cloud_auth">已授权上传 · 云端服务待接入</string>
+    <string name="consult_cloud_live">云端已连接 · 个人资料可同步</string>
     <string name="consult_agent_status_guest">本地导诊 Agent 已就绪 · 登录后可咨询</string>
     <string name="consult_agent_status_auth">本地导诊 Agent 已就绪 · 云端未接入</string>
 
@@ -547,14 +548,17 @@
     <string name="consult_account_hint">手机号 / 账号</string>
     <string name="consult_password_hint">密码</string>
     <string name="consult_agree_label">我已阅读并同意《数据上传与隐私说明》</string>
-    <string name="consult_login_note">云端认证尚未接入，当前为本地登录态；勾选同意后才会保存上传授权。</string>
+    <string name="consult_login_note">登录会写入云端授权记录；后端不可达时退回本地登录，资料暂存本机。</string>
     <string name="consult_cancel">取消</string>
     <string name="consult_login_agree">登录并同意</string>
+    <string name="consult_logging_in">登录中…</string>
     <string name="consult_err_account">请输入手机号或账号</string>
     <string name="consult_err_password">请输入密码</string>
     <string name="consult_err_consent">需要先同意数据上传说明</string>
     <string name="consult_err_empty">请输入咨询内容</string>
     <string name="consult_login_ok">已登录并记录上传授权，可以开始咨询</string>
+    <string name="consult_login_offline">云端不可达，已用本地登录；资料与消息暂存本机，连上后端后重新登录即可同步</string>
+    <string name="consult_login_fail">登录失败，请检查账号密码与云端地址</string>
     <string name="consult_logout_ok">已退出登录，本地对话已保留</string>
 
     <string name="consult_sys_welcome">登录后即可咨询。AI 与人工在同一条对话里，切换后上下文不会丢。</string>
@@ -578,4 +582,55 @@
     <string name="consult_sender_ai">AI 助手</string>
     <string name="consult_sender_human">人工顾问</string>
     <string name="consult_sender_system">系统</string>
+
+    <!-- ===== 我的 / 用户资料 ===== -->
+    <string name="profile_title">我的</string>
+    <string name="profile_subtitle">资料越完整，建议与风险评估越贴合你的情况</string>
+    <string name="profile_name_unset">未设置姓名</string>
+    <string name="profile_account_guest">未登录 · 资料仅保存在本机</string>
+    <string name="profile_state_logged">已登录 · 资料可同步到云端</string>
+    <string name="profile_state_offline">本地登录 · 云端不可达，资料暂存本机</string>
+    <string name="profile_state_guest">资料仅保存在本机 · 登录后可同步</string>
+    <string name="profile_login_action">去登录</string>
+    <string name="profile_logout">退出</string>
+    <string name="profile_logout_ok">已退出登录，资料仍保存在本机</string>
+
+    <string name="profile_section_basic">基本信息</string>
+    <string name="profile_label_name">姓名</string>
+    <string name="profile_hint_name">请输入姓名</string>
+    <string name="profile_label_gender">性别</string>
+    <string name="profile_label_age">年龄</string>
+    <string name="profile_hint_age">如 28</string>
+    <string name="profile_label_height">身高 (cm)</string>
+    <string name="profile_hint_height">175</string>
+    <string name="profile_label_weight">体重 (kg)</string>
+    <string name="profile_hint_weight">68</string>
+    <string name="profile_label_hand">惯用手</string>
+    <string name="profile_opt_unset">未设置</string>
+    <string name="profile_opt_male">男</string>
+    <string name="profile_opt_female">女</string>
+    <string name="profile_opt_left">左手</string>
+    <string name="profile_opt_right">右手</string>
+    <string name="profile_save">保存资料</string>
+    <string name="profile_saving">保存中…</string>
+
+    <string name="profile_sync_need_login">已保存到本机 · 登录后可同步云端</string>
+    <string name="profile_sync_offline">已保存到本机 · 云端不可达，重新登录后可同步</string>
+    <string name="profile_sync_ok">已同步到云端 · %1$s</string>
+    <string name="profile_sync_fail">已保存到本机 · 云端同步失败：%1$s</string>
+    <string name="profile_sync_ing">正在同步到云端…</string>
+    <string name="profile_pull_ok">已从云端同步最新资料</string>
+
+    <string name="profile_err_name">请填写姓名</string>
+    <string name="profile_err_name_long">姓名不能超过 24 个字符</string>
+    <string name="profile_err_age">年龄请填 1-120</string>
+    <string name="profile_err_height">身高请填 50-250cm，或留空</string>
+    <string name="profile_err_weight">体重请填 20-300kg，或留空</string>
+
+    <string name="profile_section_cloud">云端连接</string>
+    <string name="profile_label_server">服务器地址</string>
+    <string name="profile_hint_server">http://10.0.2.2:8080</string>
+    <string name="profile_server_note">模拟器用 10.0.2.2 指向电脑；真机填电脑局域网 IP（如 http://192.168.1.10:8080）。保存资料时一起生效。</string>
+    <string name="profile_footer">资料随登录授权上传，仅用于咨询建议、风险评估与医生端参考。</string>
+    <string name="profile_avatar">头像</string>
 </resources>

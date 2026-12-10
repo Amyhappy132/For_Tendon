@@ -50,3 +50,17 @@ CREATE TABLE IF NOT EXISTS `login_audit` (
     PRIMARY KEY (`id`),
     KEY `idx_principal_time` (`principal`, `created_at` DESC)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='登录审计（成功与失败都记录）';
+
+-- App 用户健康档案：姓名仍存 app_user.display_name，这里只放评估需要的个人参数
+CREATE TABLE IF NOT EXISTS `user_profile` (
+    `user_id`       BIGINT UNSIGNED NOT NULL,
+    `gender`        TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0=未设置 1=男 2=女',
+    `age`           TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0=未填写',
+    `height_cm`     SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0=未填写',
+    `weight_kg`     SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0=未填写',
+    `dominant_hand` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0=未设置 1=左 2=右',
+    `created_at`    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at`    DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (`user_id`),
+    CONSTRAINT `fk_profile_user` FOREIGN KEY (`user_id`) REFERENCES `app_user` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='App 用户资料（年龄/身高体重/惯用手，供风险评估与医生端参考）';

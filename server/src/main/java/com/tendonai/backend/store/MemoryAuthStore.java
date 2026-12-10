@@ -2,7 +2,9 @@ package com.tendonai.backend.store;
 
 import com.tendonai.backend.Password;
 import com.tendonai.backend.Principal;
+import com.tendonai.backend.Profile;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,6 +19,7 @@ public final class MemoryAuthStore implements AuthStore {
     private final AtomicLong ids = new AtomicLong(1);
     private final Map<String, Admin> admins = new LinkedHashMap<>();
     private final Map<String, AppUser> apps = new LinkedHashMap<>();
+    private final Map<Long, Profile> profiles = new LinkedHashMap<>();
     private final List<String> consents = new ArrayList<>();
 
     public MemoryAuthStore() {
@@ -66,6 +69,23 @@ public final class MemoryAuthStore implements AuthStore {
     }
 
     @Override
+    public synchronized Profile loadProfile(Principal p) {
+        Profile saved = profiles.get(p.id());
+        if (saved != null) return saved;
+        AppUser u = byId(p.id());
+        return Profile.empty(u != null ? u.name : p.name());
+    }
+
+    @Override
+    public synchronized String saveProfile(Principal p, Profile profile) {
+        AppUser u = byId(p.id());
+        if (u == null) return "NO_ACCOUNT";
+        u.name = profile.name();
+        profiles.put(p.id(), profile.withUpdatedAt(Instant.now().toString()));
+        return null;
+    }
+
+    @Override
     public synchronized void bootstrap(String username, String password, String displayName) {
         if (!admins.isEmpty()) return;
         admins.put(username, new Admin(ids.getAndIncrement(), username, Password.hash(password),
@@ -73,6 +93,13 @@ public final class MemoryAuthStore implements AuthStore {
     }
 
     public synchronized int consentCount() { return consents.size(); }
+
+    private AppUser byId(long id) {
+        for (AppUser u : apps.values()) {
+            if (u.id == id) return u;
+        }
+        return null;
+    }
 
     private static final class Admin {
         final long id;
@@ -92,5 +119,17 @@ public final class MemoryAuthStore implements AuthStore {
         }
     }
 
-    private record AppUser(long id, String account, String hash, String name) {}
+    private static final class AppUser {
+        final long id;
+        final String account;
+        final String hash;
+        String name;
+
+        AppUser(long id, String account, String hash, String name) {
+            this.id = id;
+            this.account = account;
+            this.hash = hash;
+            this.name = name;
+        }
+    }
 }

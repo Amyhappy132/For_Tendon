@@ -22,6 +22,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.tendonai.R;
+import com.example.tendonai.data.BackendClient;
 import com.example.tendonai.data.ConsultCloud;
 import com.example.tendonai.data.ConsultMessage;
 import com.example.tendonai.data.ConsultSession;
@@ -176,11 +177,34 @@ public class ConsultFragment extends Fragment {
                     toast(R.string.consult_err_consent);
                     return;
                 }
-                // 登录成功即记录一次上传授权；密码不落盘
-                session.login(a, ConsultSession.POLICY_VERSION);
-                dialog.dismiss();
-                refreshLoginUi();
-                append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_login_ok));
+                // 先调后端：勾选同意 + 账号校验通过后，后端才写 consent_record 并签发 token
+                positive.setEnabled(false);
+                positive.setText(R.string.consult_logging_in);
+                BackendClient.loginAsync(requireContext(), a, p, r -> {
+                    // 先落登录态：即使请求返回时页面已被销毁，授权事实也不能丢
+                    if (r.ok) {
+                        session.login(a, ConsultSession.POLICY_VERSION, r.token, r.name);
+                    } else if (r.offline) {
+                        // 后端不可达才降级：本地仍可咨询，但资料与消息都不上云
+                        session.login(a, ConsultSession.POLICY_VERSION, "", "");
+                    }
+                    if (!isAdded()) return;
+                    positive.setEnabled(true);
+                    positive.setText(R.string.consult_login_agree);
+                    if (r.ok) {
+                        dialog.dismiss();
+                        refreshLoginUi();
+                        append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_login_ok));
+                    } else if (r.offline) {
+                        dialog.dismiss();
+                        refreshLoginUi();
+                        append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_login_offline));
+                    } else {
+                        // 账号/密码/授权被后端拒绝时不能降级，否则等于绕过校验
+                        toastText(r.error.isEmpty()
+                                ? getString(R.string.consult_login_fail) : r.error);
+                    }
+                });
             });
         });
         dialog.show();
@@ -269,6 +293,10 @@ public class ConsultFragment extends Fragment {
 
     private void toast(int res) {
         Toast.makeText(requireContext(), res, Toast.LENGTH_SHORT).show();
+    }
+
+    private void toastText(String text) {
+        Toast.makeText(requireContext(), text, Toast.LENGTH_SHORT).show();
     }
 
     private static String timeText(long millis) {

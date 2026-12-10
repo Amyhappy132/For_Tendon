@@ -12,7 +12,7 @@ config.demo.properties      无数据库演示配置
 build.sh / run.sh           编译 / 启动脚本
 lib/mysql-connector-j-*.jar MySQL 8 驱动
 sql/tendonai_schema.sql     从 TendonAI 项目复制的腕部逐帧/风险表结构
-sql/backend_auth.sql        后端认证扩展表：admin_user / app_credential / login_audit
+sql/backend_auth.sql        后端扩展表：admin_user / app_credential / login_audit / user_profile
 src/main/java/...           服务端源码
 web/login.html              登录页（控制台 + App 两种入口）
 web/doctor.html             医生工作台（需 DOCTOR/ADMIN）
@@ -72,20 +72,29 @@ Windows 下脚本用 Git Bash 执行；若已装 JDK 17+ 并设好 `JAVA_HOME`�
 | GET | `/api/auth/me` | 当前登录态 |
 | POST | `/api/auth/logout` | 注销会话 |
 | POST | `/api/auth/consent/revoke` | 撤回上传授权，写一条 `action=0` 的 `consent_record` |
+| GET | `/api/user/profile` | 读当前 App 用户资料（姓名/性别/年龄/身高/体重/惯用手） |
+| POST | `/api/user/profile` | 覆盖保存资料；姓名同时写回 `app_user.display_name` |
 | GET | `/api/dashboard/doctor` | 医生端数据（DOCTOR/ADMIN） |
 | GET | `/api/dashboard/operation` | 运营端数据（仅 ADMIN） |
 | GET | `/health` | 健康检查与数据库状态 |
 
 会话写在 `HttpOnly; SameSite=Lax` Cookie 里，同时返回 token 供 App 用 `Authorization: Bearer <token>` 调用接口。
 
-### App 端对接
+`/api/user/profile` 只对 App 患者账号开放：医生/管理员访问返回 403，未登录返回 401，
+`user_id` 只从会话取，不接受客户端传入，防止改别人的资料。
 
-`ConsultFragment` / `ConsultCloud` 里把本地登录换成：
+### App 端对接（已实现）
 
-1. `POST /api/auth/app-login`，请求体含 `consent: true` 和 `consentVersion: "data-upload-v1"`；
-2. 成功后保存返回的 token，`isLoggedIn()` 依赖服务端校验结果；
-3. 上传腕部帧前调用 `/api/auth/me` 确认 `consentVersion` 非空；
-4. 退出登录调 `/api/auth/logout`，用户主动撤回授权调 `/api/auth/consent/revoke`。
+Android 端 `BackendClient` + `ConsultFragment` + `ProfileFragment` 已经接上：
+
+1. 登录弹窗勾选同意后调 `POST /api/auth/app-login`，成功则保存返回的 token 与姓名；
+   后端不可达（连接失败）才降级为本地登录，账号密码被拒（401/403）不会降级；
+2. token 存在 `ConsultSession`，资料页保存时带 `Authorization: Bearer <token>` 调 `POST /api/user/profile`；
+3. 资料页进入时若已登录，会先 `GET /api/user/profile` 拉一次云端值覆盖表单；
+4. 退出登录调 `POST /api/auth/logout` 并清本地 token（本地对话与资料缓存保留）。
+
+服务器地址在「我的 → 云端连接」里可改：模拟器用 `http://10.0.2.2:8080`（指向宿主机），
+真机填电脑局域网 IP。当前是明文 HTTP，Manifest 开了 `usesCleartextTraffic`，上线必须换 HTTPS 并关掉。
 
 服务端每次 App 登录都会往 `consent_record` 写一条 `source=app_login` 授权记录，成功/失败登录都写 `login_audit`。
 

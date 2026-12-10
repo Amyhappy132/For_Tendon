@@ -1,6 +1,7 @@
 package com.tendonai.backend.store;
 
 import com.tendonai.backend.Principal;
+import com.tendonai.backend.Profile;
 
 /** 登录/授权存储接口：MySQL 与内存演示模式共用同一套 API。 */
 public interface AuthStore {
@@ -16,6 +17,12 @@ public interface AuthStore {
 
     /** 撤回上传授权（写 consent_record.action=0）。 */
     void revokeConsent(Principal p, String ip);
+
+    /** 读取用户资料；没有记录时返回仅含姓名的空档案。 */
+    Profile loadProfile(Principal p);
+
+    /** 保存资料并同步姓名；成功返回 null，失败返回原因。 */
+    String saveProfile(Principal p, Profile profile);
 
     /** 启动时创建默认管理员（仅当用户表为空）。 */
     void bootstrap(String username, String password, String displayName);

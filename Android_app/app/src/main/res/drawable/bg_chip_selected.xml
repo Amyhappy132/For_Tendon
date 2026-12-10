@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 选中态胶囊：与未选中的 bg_pill_outline 同圆角，只换底色 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/primary_light" />
+    <corners android:radius="26dp" />
+</shape>

@@ -105,6 +105,7 @@ public final class Main {
             case "/api/auth/logout" -> logout(ex);
             case "/api/auth/me" -> me(ex);
             case "/api/auth/consent/revoke" -> revoke(ex);
+            case "/api/user/profile" -> profileApi(ex, req, method);
             case "/api/dashboard/doctor" -> dashboard(ex, true);
             case "/api/dashboard/operation" -> dashboard(ex, false);
             default -> HttpUtil.json(ex, 404, HttpUtil.error("NO_SUCH_API"));
@@ -204,7 +205,13 @@ public final class Main {
         m.put("ok", true);
         m.put("userId", p.id());
         m.put("account", p.account());
-        m.put("name", p.name());
+        String name = p.name();
+        if ("APP".equals(p.userType())) {
+            // 会话里的姓名是登录瞬间的快照，资料页改过名后要读最新的
+            Profile pr = store.loadProfile(p);
+            if (pr != null && pr.name() != null && !pr.name().isEmpty()) name = pr.name();
+        }
+        m.put("name", name);
         m.put("role", p.role());
         m.put("userType", p.userType());
         m.put("consentVersion", p.consentVersion());
@@ -219,6 +226,63 @@ public final class Main {
         }
         store.revokeConsent(p, HttpUtil.ip(ex));
         HttpUtil.json(ex, 200, Map.of("ok", true, "revoked", true));
+    }
+
+    /**
+     * 用户资料：GET 拉取、POST 覆盖保存。
+     * 只对 App 患者账号开放——医生/管理员没有「自己的健康档案」，
+     * 也不允许拿患者 token 去写别人的资料（user_id 只取自会话）。
+     */
+    private static void profileApi(HttpExchange ex, Map<String, Object> req, String method)
+            throws IOException {
+        Principal p = current(ex);
+        if (p == null) {
+            HttpUtil.json(ex, 401, HttpUtil.error("未登录"));
+            return;
+        }
+        if (!"APP".equals(p.userType())) {
+            HttpUtil.json(ex, 403, HttpUtil.error("只有 App 患者账号可以维护个人资料"));
+            return;
+        }
+        if ("GET".equals(method)) {
+            Profile pr = store.loadProfile(p);
+            if (pr == null) {
+                HttpUtil.json(ex, 404, HttpUtil.error("账号不存在"));
+                return;
+            }
+            HttpUtil.json(ex, 200, profileJson(p, pr));
+            return;
+        }
+
+        Profile input;
+        try {
+            input = Profile.from(req, p.name());
+        } catch (IllegalArgumentException e) {
+            HttpUtil.json(ex, 400, HttpUtil.error(e.getMessage()));
+            return;
+        }
+        String invalid = Profile.validate(input);
+        if (invalid != null) {
+            HttpUtil.json(ex, 400, HttpUtil.error(invalid));
+            return;
+        }
+        String fail = store.saveProfile(p, input);
+        if (fail != null) {
+            HttpUtil.json(ex, 500, HttpUtil.error(reason(fail)));
+            return;
+        }
+        Profile saved = store.loadProfile(p);
+        HttpUtil.json(ex, 200, profileJson(p, saved == null ? input : saved));
+    }
+
+    private static Map<String, Object> profileJson(Principal p, Profile pr) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ok", true);
+        m.put("userId", p.id());
+        m.put("account", p.account());
+        m.put("consentVersion", p.consentVersion());
+        m.putAll(pr.toMap());
+        return m;
     }
 
     private static void dashboard(HttpExchange ex, boolean doctor) throws IOException {

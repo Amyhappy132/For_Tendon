@@ -42,6 +42,10 @@ public final class ConsultCloud {
 
     /** 本地 Agent 已就绪不等于云端已接入，状态栏要区分两者。 */
     public static int syncStatusRes(Context context, ConsultSession session) {
+        if (session.isLoggedIn() && session.hasToken()) {
+            // 真拿到后端 token 了，资料同步可用；对话仍由本地 Agent 生成
+            return R.string.consult_cloud_live;
+        }
         if (AgentBridge.isReady(context)) {
             return session.isLoggedIn()
                     ? R.string.consult_agent_status_auth
