@@ -63,10 +63,26 @@ python tools/fusion_sim.py       # 不接硬件也能验证融合算法
 
 协议与调试字段见 `hardware/docs/PROTOCOL.md`、`hardware/docs/DEBUG.md`。
 
+## 医患问诊（App ⇄ 医生端）
+
+用户在 App「咨询 → 人工问诊」里选一位医生提问，医生在网页工作台「患者咨询」里看到并回复，
+App 每 5 秒增量拉一次新消息。表结构与接口见 `server/sql/consult.sql`、`server/README.md`。
+
+| 环节 | 接口 |
+|---|---|
+| App 拉医生列表 | `GET /api/doctors` |
+| App 选医生开会话 | `POST /api/consult/threads {doctorId}` |
+| App 提问 | `POST /api/consult/messages {threadId, body}` |
+| 医生收件箱 | `GET /api/doctor/threads` |
+| 医生回复 | `POST /api/doctor/messages {threadId, body}` |
+| App 收回复 | `GET /api/consult/messages?threadId=&sinceId=` |
+
+演示账号：App 端 `patient@tendonai.cn / 123456`；医生端 `doctor / doctor123`（另有 `doctor2`、`doctor3`）。
+
 ## 已知缺口
 
 1. 逐帧数据上传接口未实现，`wrist_frame` 目前只有表结构，App 只上传会话摘要。
-2. 医生端人工回复的写回接口未实现，人工对话当前是本地回显。
-3. 会话存在内存里，后端重启需要重新登录。
-4. MySQL 分支代码已就绪，但未在真实实例上跑通；当前跑的是 memory 演示模式。
-5. 网页登录页只面向医生与运营人员，**没有患者网页端**（患者侧只有安卓 App）。
+2. 会话存在内存里，后端重启后网页需要重新登录（App 的 token 也会失效，需要重新登录）。
+3. MySQL 分支已在真实实例上跑通；`config.demo.properties` 仍是内存演示模式。
+4. 网页登录页只面向医生与运营人员，**没有患者网页端**（患者侧只有安卓 App）。
+5. 医生回复没有推送通道，靠 App 轮询；App 在后台时不会主动提醒。

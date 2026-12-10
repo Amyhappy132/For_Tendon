@@ -583,6 +583,26 @@
     <string name="consult_sender_human">人工顾问</string>
     <string name="consult_sender_system">系统</string>
 
+    <!-- ===== 咨询：服务器地址 / 选医生 / 医患消息 ===== -->
+    <string name="consult_server_fmt">服务器：%1$s · 点击修改</string>
+    <string name="consult_server_title">后端服务器地址</string>
+    <string name="consult_server_hint">如 192.168.1.10:8080</string>
+    <string name="consult_server_saved">服务器地址已保存</string>
+    <string name="consult_login_save">保存</string>
+    <string name="consult_server_note">模拟器填 10.0.2.2:8080；真机填电脑局域网 IP，手机与电脑需在同一网络。</string>
+    <string name="consult_doctor_pick">选择医生</string>
+    <string name="consult_doctor_change">更换</string>
+    <string name="consult_doctor_none">当前医生：未选择 · 点击选择</string>
+    <string name="consult_doctor_fmt">当前医生：%1$s · %2$s</string>
+    <string name="consult_doctor_item_fmt">%1$s\n%2$s · %3$s</string>
+    <string name="consult_doctor_empty">暂无接诊医生，请确认后端已启动</string>
+    <string name="consult_doctor_need">请先选择一位医生，再发送问题</string>
+    <string name="consult_doctor_selected_fmt">已选择 %1$s，之后发送的消息会进入 TA 的收件箱</string>
+    <string name="consult_hint_human_live">消息直接发给医生，回复会自动出现在这里</string>
+    <string name="consult_wait_doctor">已送达医生，回复会自动出现在这里</string>
+    <string name="consult_send_fail_fmt">发送失败：%1$s</string>
+    <string name="consult_need_token">需要先登录云端账号，消息才能发给医生</string>
+
     <!-- ===== 我的 / 用户资料 ===== -->
     <string name="profile_title">我的</string>
     <string name="profile_subtitle">资料越完整，建议与风险评估越贴合你的情况</string>

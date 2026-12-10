@@ -1,5 +1,6 @@
 package com.tendonai.backend.store;
 
+import com.tendonai.backend.Chat;
 import com.tendonai.backend.Password;
 import com.tendonai.backend.Principal;
 import com.tendonai.backend.Profile;
@@ -16,6 +17,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * 用于本机没有 MySQL 时验证登录、授权和页面权限。
  */
 public final class MemoryAuthStore implements AuthStore {
+    /** 医生账号预留 id 段，避免和 app_user / admin 的连续 id 撞车。 */
+    private static final AtomicLong DOCTOR_ID = new AtomicLong(9000);
     private final AtomicLong ids = new AtomicLong(1);
     private final Map<String, Admin> admins = new LinkedHashMap<>();
     private final Map<String, AppUser> apps = new LinkedHashMap<>();
@@ -90,6 +93,20 @@ public final class MemoryAuthStore implements AuthStore {
         if (!admins.isEmpty()) return;
         admins.put(username, new Admin(ids.getAndIncrement(), username, Password.hash(password),
                 displayName, "ADMIN"));
+    }
+
+    /**
+     * 演示医生：id 从 9001 起，和 Chat 内存模式里预置的医生 id 对齐，
+     * 这样演示模式下「App 选的医生」和「网页登录的医生」是同一个人。
+     */
+    @Override
+    public synchronized void bootstrapDoctor(String username, String password, String displayName,
+                                             String department, String title,
+                                             String specialty, String intro) {
+        if (admins.containsKey(username)) return;
+        long id = DOCTOR_ID.incrementAndGet();
+        admins.put(username, new Admin(id, username, Password.hash(password), displayName, "DOCTOR"));
+        Chat.registerDoctor(id, displayName, department, title, specialty, intro);
     }
 
     public synchronized int consentCount() { return consents.size(); }

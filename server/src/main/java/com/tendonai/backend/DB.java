@@ -49,6 +49,7 @@ public final class DB {
         List<Path> files = new ArrayList<>();
         files.add(sqlDir.resolve("tendonai_schema.sql"));
         files.add(sqlDir.resolve("backend_auth.sql"));
+        files.add(sqlDir.resolve("consult.sql"));
         for (Path f : files) {
             if (!Files.isRegularFile(f)) {
                 System.err.println("[warn] 缺少脚本: " + f);

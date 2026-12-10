@@ -186,6 +186,40 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- 人工问诊：选医生 -->
+        <LinearLayout
+            android:id="@+id/doctorBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_10"
+            android:background="@drawable/bg_card_white"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/space_14"
+            android:paddingTop="@dimen/space_10"
+            android:paddingEnd="@dimen/space_14"
+            android:paddingBottom="@dimen/space_10"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvDoctor"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/consult_doctor_none"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/text_caption" />
+
+            <TextView
+                android:id="@+id/btnPickDoctor"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/consult_doctor_pick"
+                android:textColor="@color/primary"
+                android:textSize="@dimen/text_caption"
+                android:textStyle="bold" />
+        </LinearLayout>
+
         <TextView
             android:id="@+id/tvCloudStatus"
             android:layout_width="match_parent"

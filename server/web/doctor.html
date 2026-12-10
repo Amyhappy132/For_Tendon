@@ -161,6 +161,24 @@
             <tbody id="patients"></tbody>
           </table>
         </div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <div class="card-head">
+          <div><h3>患者咨询</h3><p>App 上患者指定向你提的问题；回复后对方 App 轮询即可看到</p></div>
+          <span class="pill" id="consultPill">加载中</span>
+        </div>
+        <div class="consult-body">
+          <div class="thread-list" id="threadList"><div class="empty">正在加载…</div></div>
+          <div class="chat-pane">
+            <div class="chat-head" id="chatHead">选择左侧会话开始回复</div>
+            <div class="chat-scroll" id="chatScroll"><div class="empty">还没有选中会话</div></div>
+            <div class="chat-input">
+              <textarea id="replyBox" rows="2" placeholder="输入回复内容，Ctrl+Enter 发送"></textarea>
+              <button class="primary-btn" id="replyBtn">发送</button>
+            </div>
+          </div>
+        </div>
       </div>`;
 
     lineChart($('compliance'), d.complianceTrend, { unit: '%', height: 236 });
@@ -187,7 +205,146 @@
         <td class="num-cell">${escapeHtml(x.rom)}<small>°</small></td>
         <td><span class="status ${x.status === '正常' ? '' : 'warn'}">${escapeHtml(x.status)}</span></td>
       </tr>`).join('');
+
+    startConsult();
   })();
+
+  // ============================================================
+  // 咨询面板：左边收件箱，右边会话；5 秒轮询增量（不需要 WebSocket）
+  // ============================================================
+  const CH = { threads: [], activeId: 0, lastId: 0, timer: null };
+
+  function clockText(ms) {
+    if (!ms) return '';
+    const d = new Date(ms);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const sameDay = new Date().toDateString() === d.toDateString();
+    return sameDay ? `${hh}:${mm}`
+      : `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${hh}:${mm}`;
+  }
+
+  async function startConsult() {
+    await loadThreads(true);
+    $('replyBox').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        sendReply();
+      }
+    });
+    $('replyBtn').addEventListener('click', sendReply);
+    CH.timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      loadThreads(true);
+      if (CH.activeId) pullMessages(false);
+    }, 5000);
+  }
+
+  async function loadThreads(autoSelect) {
+    const r = await api('/api/doctor/threads');
+    if (r.status !== 200) {
+      $('threadList').innerHTML = `<div class="empty">${escapeHtml(r.data.error || '会诊列表加载失败')}</div>`;
+      return;
+    }
+    CH.threads = r.data.threads || [];
+    renderThreadList();
+    if (!CH.threads.length) {
+      $('chatHead').textContent = '暂无患者咨询';
+      $('chatScroll').innerHTML = '<div class="empty">还没有患者向你提问</div>';
+      return;
+    }
+    if (autoSelect && !CH.activeId) await selectThread(CH.threads[0].id);
+  }
+
+  function renderThreadList() {
+    const box = $('threadList');
+    const pending = CH.threads.reduce((n, t) => n + (t.unread || 0), 0);
+    $('consultPill').textContent = pending ? `${pending} 条待回复` : `${CH.threads.length} 个会话 · 无未读`;
+    if (!CH.threads.length) {
+      box.innerHTML = '<div class="empty">还没有患者提问</div>';
+      return;
+    }
+    box.innerHTML = CH.threads.map(t => `
+      <div class="thread-item ${t.id === CH.activeId ? 'active' : ''}" data-id="${t.id}">
+        <div class="avatar">${escapeHtml(initials(t.patientName))}</div>
+        <div class="meta">
+          <b>${escapeHtml(t.patientName)}</b>
+          <span>${escapeHtml(t.lastMessage || '（尚未发言）')}</span>
+        </div>
+        <div class="side">
+          <div class="time">${clockText(t.lastMessageAt || t.createdAt)}</div>
+          ${t.unread ? `<div class="badge">${t.unread}</div>` : ''}
+        </div>
+      </div>`).join('');
+    box.querySelectorAll('.thread-item').forEach(el => {
+      el.onclick = () => selectThread(Number(el.dataset.id));
+    });
+  }
+
+  async function selectThread(id) {
+    CH.activeId = id;
+    CH.lastId = 0;
+    const t = CH.threads.find(x => x.id === id);
+    $('chatHead').innerHTML = t
+      ? `<b>${escapeHtml(t.patientName)}</b> · 患者咨询`
+      : '会话';
+    $('chatScroll').innerHTML = '<div class="empty">正在加载…</div>';
+    renderThreadList();
+    await pullMessages(true);
+  }
+
+  async function pullMessages(reset) {
+    if (!CH.activeId) return;
+    const r = await api(`/api/doctor/messages?threadId=${CH.activeId}&sinceId=${CH.lastId}`);
+    if (r.status !== 200) return;
+    const list = r.data.messages || [];
+    if (reset) $('chatScroll').innerHTML = '';
+    if (!list.length && reset) {
+      $('chatScroll').innerHTML = '<div class="empty">患者还没有发消息</div>';
+      return;
+    }
+    list.forEach(m => {
+      appendBubble(m);
+      CH.lastId = Math.max(CH.lastId, m.id);
+    });
+    if (list.length) loadThreads(false);
+  }
+
+  function appendBubble(m) {
+    const out = m.from === 'DOCTOR';
+    const row = document.createElement('div');
+    row.className = 'bubble-row ' + (out ? 'out' : 'in');
+    row.innerHTML = `<div class="bubble">${escapeHtml(m.body)}
+      <div class="bubble-time">${out ? '我 · ' : ''}${clockText(m.time)}</div></div>`;
+    const box = $('chatScroll');
+    box.appendChild(row);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function sendReply() {
+    const box = $('replyBox');
+    const text = box.value.trim();
+    if (!text) return;
+    if (!CH.activeId) { box.value = ''; return; }
+    const btn = $('replyBtn');
+    btn.disabled = true;
+    const r = await api('/api/doctor/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: CH.activeId, body: text })
+    });
+    btn.disabled = false;
+    if (r.status !== 200) {
+      alert(r.data.error || '发送失败');
+      return;
+    }
+    box.value = '';
+    const empty = $('chatScroll').querySelector('.empty');
+    if (empty) empty.remove();
+    appendBubble(r.data.message);
+    CH.lastId = Math.max(CH.lastId, r.data.message.id);
+    loadThreads(false);
+  }
 </script>
 </body>
 </html>

@@ -228,6 +228,52 @@ public final class MysqlAuthStore implements AuthStore {
         }
     }
 
+    @Override
+    public void bootstrapDoctor(String username, String password, String displayName,
+                                String department, String title, String specialty, String intro) {
+        try (Connection c = DB.connection()) {
+            long id = 0;
+            try (PreparedStatement ps = c.prepareStatement(
+                    "SELECT id FROM admin_user WHERE username = ?")) {
+                ps.setString(1, username);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) id = rs.getLong(1);
+                }
+            }
+            if (id == 0) {
+                try (PreparedStatement ps = c.prepareStatement(
+                        "INSERT INTO admin_user(username,password_hash,display_name,role,status) "
+                                + "VALUES(?,?,?,'DOCTOR',1)", Statement.RETURN_GENERATED_KEYS)) {
+                    ps.setString(1, username);
+                    ps.setString(2, Password.hash(password));
+                    ps.setString(3, displayName);
+                    ps.executeUpdate();
+                    try (ResultSet keys = ps.getGeneratedKeys()) {
+                        if (!keys.next()) return;
+                        id = keys.getLong(1);
+                    }
+                }
+                System.out.println("[db] 已创建演示医生: " + username + " / " + password);
+            }
+            try (PreparedStatement ps = c.prepareStatement(
+                    "INSERT INTO doctor_profile(admin_id,department,title,specialty,intro) "
+                            + "VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE "
+                            + "department = IFNULL(NULLIF(department,''), VALUES(department)), "
+                            + "title = IFNULL(NULLIF(title,''), VALUES(title)), "
+                            + "specialty = IFNULL(NULLIF(specialty,''), VALUES(specialty)), "
+                            + "intro = IFNULL(NULLIF(intro,''), VALUES(intro))")) {
+                ps.setLong(1, id);
+                ps.setString(2, department);
+                ps.setString(3, title);
+                ps.setString(4, specialty);
+                ps.setString(5, intro);
+                ps.executeUpdate();
+            }
+        } catch (SQLException e) {
+            System.err.println("[warn] 初始化演示医生失败: " + e.getMessage());
+        }
+    }
+
     private static void insertConsent(Connection c, long userId, String version,
                                       int action, String source, String ip) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement(

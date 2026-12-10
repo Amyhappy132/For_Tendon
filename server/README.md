@@ -54,12 +54,23 @@ bash build.sh
 bash run.sh config.properties
 ```
 
-`db.autoInit=true` 时启动会依次执行 `sql/tendonai_schema.sql` 和 `sql/backend_auth.sql`（都是 `IF NOT EXISTS`，可重复执行）。首次启动若 `admin_user` 为空，会创建配置里的默认管理员；上线前请改密码并插入自己的医生/运营账号：
+`db.autoInit=true` 时启动会依次执行 `sql/tendonai_schema.sql`、`sql/backend_auth.sql` 和 `sql/consult.sql`（都是 `IF NOT EXISTS`，可重复执行）。首次启动若 `admin_user` 为空，会创建配置里的默认管理员，并补齐三个演示医生：
+
+| 账号 | 密码 | 角色 | 科室 |
+|---|---|---|---|
+| `admin` | `admin123` | ADMIN（运营中心 + 工作台） | — |
+| `doctor` | `doctor123` | DOCTOR | 康复医学科 · 李明远 |
+| `doctor2` | `doctor123` | DOCTOR | 手外科 · 陈静 |
+| `doctor3` | `doctor123` | DOCTOR | 中医科 · 王珂 |
+
+上线前请改密码并插入自己的医生/运营账号：
 
 ```sql
 -- 密码哈希可用服务端 Password.hash() 生成，格式为 迭代次数$saltB64$hashB64
 INSERT INTO admin_user(username,password_hash,display_name,role,status)
 VALUES ('doctor01', '<PBKDF2_HASH>', '陈志远', 'DOCTOR', 1);
+INSERT INTO doctor_profile(admin_id,department,title,specialty)
+SELECT id,'康复医学科','主治医师','腱鞘炎保守治疗' FROM admin_user WHERE username='doctor01';
 ```
 
 Windows 下脚本用 Git Bash 执行；若已装 JDK 17+ 并设好 `JAVA_HOME`，也可直接用 `javac`/`java`。
@@ -78,6 +89,14 @@ Windows 下脚本用 Git Bash 执行；若已装 JDK 17+ 并设好 `JAVA_HOME`�
 | POST | `/api/user/profile` | 覆盖保存资料；姓名同时写回 `app_user.display_name` |
 | GET | `/api/dashboard/doctor` | 医生端数据（DOCTOR/ADMIN） |
 | GET | `/api/dashboard/operation` | 运营端数据（仅 ADMIN） |
+| GET | `/api/doctors` | 可接诊医生列表（App 选医生用） |
+| GET | `/api/consult/threads` | 患者自己的咨询会话线 |
+| POST | `/api/consult/threads` | 患者选医生 `{doctorId}`，同一对组合复用同一条会话 |
+| GET | `/api/consult/messages?threadId=&sinceId=` | 患者增量拉消息（`sinceId` 为 0 时拿全量） |
+| POST | `/api/consult/messages` | 患者提问 `{threadId,body}` |
+| GET | `/api/doctor/threads` | 医生收件箱（ADMIN 看全部，DOCTOR 只看自己的） |
+| GET | `/api/doctor/messages?threadId=&sinceId=` | 医生增量拉消息 |
+| POST | `/api/doctor/messages` | 医生回复 `{threadId,body}` |
 | GET | `/health` | 健康检查与数据库状态 |
 
 会话写在 `HttpOnly; SameSite=Lax` Cookie 里，同时返回 token 供 App 用 `Authorization: Bearer <token>` 调用接口。
@@ -97,6 +116,23 @@ Android 端 `BackendClient` + `ConsultFragment` + `ProfileFragment` 已经接上
 
 服务器地址在「我的 → 云端连接」里可改：模拟器用 `http://10.0.2.2:8080`（指向宿主机），
 真机填电脑局域网 IP。当前是明文 HTTP，Manifest 开了 `usesCleartextTraffic`，上线必须换 HTTPS 并关掉。
+
+### 医患问诊（已实现）
+
+数据流是一条直线，没有消息队列也没有 WebSocket：
+
+```
+App 选医生  →  POST /api/consult/threads        建/复用 consult_thread
+App 提问    →  POST /api/consult/messages       consult_thread_message(insert) + doctor_unread+1
+医生端网页  →  GET  /api/doctor/threads         收件箱（5 秒轮询）
+医生回复    →  POST /api/doctor/messages        insert + patient_unread+1
+App 收回复  →  GET  /api/consult/messages?sinceId=  5 秒轮询，拉到后 patient_unread 清零
+```
+
+- 权限：患者只能读写自己的会话；医生只能读写派给自己的；ADMIN 可看全部（用于兜底）。
+- 未读：会话线上有 `patient_unread` / `doctor_unread` 两个计数，谁拉消息谁清零。
+- 增量：消息 id 单调递增，客户端记 `sinceId`，轮询只回新消息，不会重复渲染历史。
+- AI 问诊不落这张表：`consult_message` 只记录 App 本地 AI 会话，医生收件箱里只有患者主动提的问题。
 
 服务端每次 App 登录都会往 `consent_record` 写一条 `source=app_login` 授权记录，成功/失败登录都写 `login_audit`。
 

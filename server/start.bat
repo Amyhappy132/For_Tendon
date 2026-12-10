@@ -22,8 +22,9 @@ if not defined CFG set "CFG=config.demo.properties"
 rem out 必须先建好，否则下面的 copy 会因为目标目录不存在而静默失败（配置/页面全都缺）。
 if not exist out mkdir out
 copy /Y config*.properties out\ >nul 2>&1
-if not exist "out\web\login.html" xcopy /E /Y /Q web out\web\ >nul
-if not exist "out\sql\backend_auth.sql" xcopy /E /Y /Q sql out\sql\ >nul
+rem /D 只复制更新的文件：新增 sql/*.sql 或改 web 页面不用手动删 out
+xcopy /E /Y /Q /D sql out\sql\ >nul
+xcopy /E /Y /Q /D web out\web\ >nul
 
 rem Always compile: a stale Main.class silently hides source changes.
 echo Compiling backend...

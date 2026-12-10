@@ -25,6 +25,10 @@ public final class ConsultSession {
     private static final String KEY_CONSENT_AT = "consent_at";
     private static final String KEY_TOKEN = "token";
     private static final String KEY_NAME = "display_name";
+    private static final String KEY_THREAD = "thread_id";
+    private static final String KEY_DOCTOR = "doctor_id";
+    private static final String KEY_DOCTOR_NAME = "doctor_name";
+    private static final String KEY_LAST_MSG = "last_msg_id";
 
     private final SharedPreferences prefs;
 
@@ -113,6 +117,46 @@ public final class ConsultSession {
                 .remove(KEY_LOGIN_AT)
                 .remove(KEY_TOKEN)
                 .remove(KEY_NAME)
+                .remove(KEY_THREAD)
+                .remove(KEY_DOCTOR)
+                .remove(KEY_DOCTOR_NAME)
+                .remove(KEY_LAST_MSG)
                 .apply();
+    }
+
+    // ============================================================
+    // 人工问诊：当前会话线（患者 ↔ 某位医生）
+    // ============================================================
+
+    public long threadId() {
+        return prefs.getLong(KEY_THREAD, 0L);
+    }
+
+    public long doctorId() {
+        return prefs.getLong(KEY_DOCTOR, 0L);
+    }
+
+    public String doctorName() {
+        return prefs.getString(KEY_DOCTOR_NAME, "");
+    }
+
+    /** 记住已拉到的最后一条消息 id，重启后只补增量，不会重复刷历史。 */
+    public long lastMessageId() {
+        return prefs.getLong(KEY_LAST_MSG, 0L);
+    }
+
+    public void setThread(long threadId, long doctorId, String doctorName) {
+        prefs.edit()
+                .putLong(KEY_THREAD, threadId)
+                .putLong(KEY_DOCTOR, doctorId)
+                .putString(KEY_DOCTOR_NAME, doctorName == null ? "" : doctorName)
+                .putLong(KEY_LAST_MSG, 0L)
+                .apply();
+    }
+
+    public void setLastMessageId(long id) {
+        if (id > lastMessageId()) {
+            prefs.edit().putLong(KEY_LAST_MSG, id).apply();
+        }
     }
 }

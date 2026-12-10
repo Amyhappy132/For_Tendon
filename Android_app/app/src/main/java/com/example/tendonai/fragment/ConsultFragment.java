@@ -1,6 +1,8 @@
 package com.example.tendonai.fragment;
 
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -23,12 +25,14 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.tendonai.R;
 import com.example.tendonai.data.BackendClient;
+import com.example.tendonai.data.ConsultApi;
 import com.example.tendonai.data.ConsultCloud;
 import com.example.tendonai.data.ConsultMessage;
 import com.example.tendonai.data.ConsultSession;
 import com.example.tendonai.data.ConsultStore;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -56,6 +60,7 @@ public class ConsultFragment extends Fragment {
     private View cardLogin;
     private View cardAccount;
     private View quickBar;
+    private View doctorBar;
     private TextView tabAi;
     private TextView tabHuman;
     private TextView tvModeHint;
@@ -63,8 +68,21 @@ public class ConsultFragment extends Fragment {
     private TextView tvCloudStatus;
     private TextView tvAccount;
     private TextView tvConsentState;
+    private TextView tvDoctor;
+    private TextView btnPickDoctor;
     private EditText etMessage;
     private RecyclerView recyclerChat;
+
+    /** 医生回复靠轮询拉，5 秒一次，页面不可见时停掉。 */
+    private static final long POLL_MS = 5000L;
+    private final Handler pollHandler = new Handler(Looper.getMainLooper());
+    private final Runnable pollTask = new Runnable() {
+        @Override
+        public void run() {
+            pullDoctorReplies();
+            pollHandler.postDelayed(this, POLL_MS);
+        }
+    };
 
     public ConsultFragment() {
         super(R.layout.fragment_consult);
@@ -80,6 +98,7 @@ public class ConsultFragment extends Fragment {
         cardLogin = view.findViewById(R.id.cardLogin);
         cardAccount = view.findViewById(R.id.cardAccount);
         quickBar = view.findViewById(R.id.quickBar);
+        doctorBar = view.findViewById(R.id.doctorBar);
         tabAi = view.findViewById(R.id.tabAi);
         tabHuman = view.findViewById(R.id.tabHuman);
         tvModeHint = view.findViewById(R.id.tvModeHint);
@@ -87,6 +106,8 @@ public class ConsultFragment extends Fragment {
         tvCloudStatus = view.findViewById(R.id.tvCloudStatus);
         tvAccount = view.findViewById(R.id.tvAccount);
         tvConsentState = view.findViewById(R.id.tvConsentState);
+        tvDoctor = view.findViewById(R.id.tvDoctor);
+        btnPickDoctor = view.findViewById(R.id.btnPickDoctor);
         etMessage = view.findViewById(R.id.etMessage);
         recyclerChat = view.findViewById(R.id.recyclerChat);
 
@@ -112,6 +133,7 @@ public class ConsultFragment extends Fragment {
         });
         tabAi.setOnClickListener(v -> switchMode(MODE_AI));
         tabHuman.setOnClickListener(v -> switchMode(MODE_HUMAN));
+        btnPickDoctor.setOnClickListener(v -> pickDoctor());
         btnTransfer.setOnClickListener(v -> {
             switchMode(MODE_HUMAN);
             append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_sys_transfer));
@@ -134,6 +156,32 @@ public class ConsultFragment extends Fragment {
     }
 
     // ============================================================
+    // 生命周期：只在本页可见时轮询医生回复
+    // ============================================================
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        pollHandler.removeCallbacks(pollTask);
+        if (session != null && session.isLoggedIn() && session.hasToken()
+                && session.threadId() > 0) {
+            pollHandler.postDelayed(pollTask, 800L);
+        }
+    }
+
+    @Override
+    public void onPause() {
+        pollHandler.removeCallbacks(pollTask);
+        super.onPause();
+    }
+
+    @Override
+    public void onDestroyView() {
+        pollHandler.removeCallbacks(pollTask);
+        super.onDestroyView();
+    }
+
+    // ============================================================
     // 登录 / 授权
     // ============================================================
 
@@ -143,6 +191,14 @@ public class ConsultFragment extends Fragment {
         EditText account = body.findViewById(R.id.etAccount);
         EditText password = body.findViewById(R.id.etPassword);
         CheckBox agree = body.findViewById(R.id.cbConsent);
+
+        // 服务器地址：模拟器 10.0.2.2，真机填电脑局域网 IP
+        TextView serverRow = body.findViewById(R.id.tvServer);
+        serverRow.setText(getString(R.string.consult_server_fmt,
+                BackendClient.baseUrl(requireContext())));
+        serverRow.setOnClickListener(v -> showServerDialog(() ->
+                serverRow.setText(getString(R.string.consult_server_fmt,
+                        BackendClient.baseUrl(requireContext())))));
 
         AlertDialog dialog = new AlertDialog.Builder(requireContext())
                 .setTitle(R.string.consult_login_title)
@@ -195,6 +251,7 @@ public class ConsultFragment extends Fragment {
                         dialog.dismiss();
                         refreshLoginUi();
                         append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_login_ok));
+                        resumePolling();
                     } else if (r.offline) {
                         dialog.dismiss();
                         refreshLoginUi();
@@ -220,6 +277,135 @@ public class ConsultFragment extends Fragment {
                     timeText(session.consentAt())));
         }
         tvCloudStatus.setText(ConsultCloud.syncStatusRes(requireContext(), session));
+        refreshDoctorBar();
+    }
+
+    // ============================================================
+    // 服务器地址
+    // ============================================================
+
+    private void showServerDialog(Runnable after) {
+        EditText input = new EditText(requireContext());
+        input.setText(BackendClient.baseUrl(requireContext()));
+        input.setHint(R.string.consult_server_hint);
+        input.setSelection(input.getText().length());
+        int pad = getResources().getDimensionPixelSize(R.dimen.space_20);
+        input.setPadding(pad, pad, pad, pad);
+
+        new AlertDialog.Builder(requireContext())
+                .setTitle(R.string.consult_server_title)
+                .setView(input)
+                .setMessage(R.string.consult_server_note)
+                .setNegativeButton(R.string.consult_cancel, null)
+                .setPositiveButton(R.string.consult_login_save, (d, w) -> {
+                    String url = input.getText().toString().trim();
+                    if (url.isEmpty()) return;
+                    BackendClient.setBaseUrl(requireContext(), url);
+                    toast(R.string.consult_server_saved);
+                    if (after != null) after.run();
+                })
+                .show();
+    }
+
+    // ============================================================
+    // 选医生
+    // ============================================================
+
+    private void refreshDoctorBar() {
+        if (tvDoctor == null) return;
+        String name = session.doctorName();
+        long thread = session.threadId();
+        tvDoctor.setText(thread > 0 && !name.isEmpty()
+                ? getString(R.string.consult_doctor_fmt, name, getString(R.string.consult_sender_human))
+                : getString(R.string.consult_doctor_none));
+        btnPickDoctor.setText(thread > 0 ? R.string.consult_doctor_change : R.string.consult_doctor_pick);
+    }
+
+    private void pickDoctor() {
+        if (!session.isLoggedIn() || !session.hasToken()) {
+            toast(R.string.consult_need_token);
+            showLoginDialog();
+            return;
+        }
+        ConsultApi.doctors(requireContext(), session.token(), list -> {
+            if (!isAdded() || getView() == null) return;
+            if (list.isEmpty()) {
+                toast(R.string.consult_doctor_empty);
+                return;
+            }
+            String[] items = new String[list.size()];
+            for (int i = 0; i < list.size(); i++) {
+                ConsultApi.Doctor d = list.get(i);
+                items[i] = getString(R.string.consult_doctor_item_fmt,
+                        d.name, d.subtitle(), d.specialty);
+            }
+            new AlertDialog.Builder(requireContext())
+                    .setTitle(R.string.consult_doctor_pick)
+                    .setItems(items, (dlg, which) -> openThread(list.get(which)))
+                    .setNegativeButton(R.string.consult_cancel, null)
+                    .show();
+        });
+    }
+
+    private void openThread(ConsultApi.Doctor doctor) {
+        ConsultApi.openThread(requireContext(), session.token(), doctor.id, t -> {
+            if (!isAdded() || getView() == null) return;
+            if (t == null) {
+                toast(R.string.consult_doctor_empty);
+                return;
+            }
+            session.setThread(t.id, t.doctorId, t.doctorName);
+            refreshDoctorBar();
+            append(ConsultMessage.SENDER_SYSTEM,
+                    getString(R.string.consult_doctor_selected_fmt, t.doctorName));
+            syncHistory();
+            resumePolling();
+        });
+    }
+
+    // ============================================================
+    // 医生回复：增量拉取
+    // ============================================================
+
+    private void resumePolling() {
+        pollHandler.removeCallbacks(pollTask);
+        if (session.isLoggedIn() && session.hasToken() && session.threadId() > 0) {
+            pollHandler.postDelayed(pollTask, 500L);
+        }
+    }
+
+    /** 切到某位医生时补一次历史，之后只拉 id 更大的新消息。 */
+    private void syncHistory() {
+        long threadId = session.threadId();
+        if (threadId <= 0 || !session.hasToken()) return;
+        boolean fresh = session.lastMessageId() == 0L;
+        ConsultApi.messages(requireContext(), session.token(), threadId,
+                fresh ? 0L : session.lastMessageId(), list -> {
+                    if (!isAdded() || getView() == null || list.isEmpty()) return;
+                    for (ConsultApi.Msg m : list) {
+                        session.setLastMessageId(m.id);
+                        if (m.fromDoctor()) {
+                            append(ConsultMessage.SENDER_HUMAN, m.body);
+                        } else if (fresh) {
+                            // 只有第一次补历史时才回显自己发过的问题，避免重复
+                            append(ConsultMessage.SENDER_ME, m.body);
+                        }
+                    }
+                });
+    }
+
+    private void pullDoctorReplies() {
+        if (!isAdded() || getView() == null) return;
+        long threadId = session.threadId();
+        if (!session.isLoggedIn() || !session.hasToken() || threadId <= 0) return;
+        ConsultApi.messages(requireContext(), session.token(), threadId,
+                session.lastMessageId(), list -> {
+                    if (!isAdded() || getView() == null || list.isEmpty()) return;
+                    for (ConsultApi.Msg m : list) {
+                        session.setLastMessageId(m.id);
+                        if (m.fromDoctor()) append(ConsultMessage.SENDER_HUMAN, m.body);
+                    }
+                });
     }
 
     // ============================================================
@@ -236,10 +422,13 @@ public class ConsultFragment extends Fragment {
         boolean ai = mode == MODE_AI;
         styleTab(tabAi, ai);
         styleTab(tabHuman, !ai);
-        tvModeHint.setText(ai ? R.string.consult_hint_ai : R.string.consult_hint_human);
+        boolean liveHuman = !ai && session.hasToken();
+        tvModeHint.setText(ai ? R.string.consult_hint_ai
+                : (liveHuman ? R.string.consult_hint_human_live : R.string.consult_hint_human));
         etMessage.setHint(ai ? R.string.consult_input_hint_ai : R.string.consult_input_hint_human);
         quickBar.setVisibility(ai ? View.VISIBLE : View.GONE);
         btnTransfer.setVisibility(ai ? View.VISIBLE : View.GONE);
+        doctorBar.setVisibility(ai ? View.GONE : View.VISIBLE);
     }
 
     private void styleTab(TextView v, boolean selected) {
@@ -275,12 +464,30 @@ public class ConsultFragment extends Fragment {
                 if (!isAdded() || getView() == null) return;
                 append(ConsultMessage.SENDER_AI, result);
             });
-        } else {
-            ConsultCloud.requestHuman(requireContext(), text, result -> {
-                if (!isAdded() || getView() == null) return;
-                append(ConsultMessage.SENDER_HUMAN, result);
-            });
+            return;
         }
+
+        // 人工：必须登录云端 + 选好医生，消息才会进医生的收件箱
+        if (!session.hasToken()) {
+            append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_need_token));
+            showLoginDialog();
+            return;
+        }
+        if (session.threadId() <= 0) {
+            toast(R.string.consult_doctor_need);
+            pickDoctor();
+            return;
+        }
+        ConsultApi.send(requireContext(), session.token(), session.threadId(), text, r -> {
+            if (!isAdded() || getView() == null) return;
+            if (r.msg != null) {
+                session.setLastMessageId(r.msg.id);
+                append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_wait_doctor));
+            } else {
+                append(ConsultMessage.SENDER_SYSTEM,
+                        getString(R.string.consult_send_fail_fmt, r.error));
+            }
+        });
     }
 
     private void append(int sender, String text) {

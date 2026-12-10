@@ -27,6 +27,13 @@ public interface AuthStore {
     /** 启动时创建默认管理员（仅当用户表为空）。 */
     void bootstrap(String username, String password, String displayName);
 
+    /**
+     * 启动时确保演示医生账号存在（已存在同名账号就只补资料，不改密码）。
+     * 医生端网页登录、App 选医生都依赖它，否则列表是空的没法联调。
+     */
+    void bootstrapDoctor(String username, String password, String displayName,
+                         String department, String title, String specialty, String intro);
+
     record Result(Principal principal, String reason) {
         public boolean ok() { return principal != null; }
         public static Result fail(String reason) { return new Result(null, reason); }

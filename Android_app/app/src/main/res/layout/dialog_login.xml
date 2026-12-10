@@ -70,5 +70,16 @@
             android:textColor="@color/text_tertiary"
             android:textSize="11sp" />
 
+        <!-- 服务器地址：换电脑/换网络只改这里，不用重装 App -->
+        <TextView
+            android:id="@+id/tvServer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_10"
+            android:paddingTop="@dimen/space_6"
+            android:paddingBottom="@dimen/space_6"
+            android:textColor="@color/primary"
+            android:textSize="@dimen/text_caption" />
+
     </LinearLayout>
 </ScrollView>

@@ -197,6 +197,56 @@ public final class BackendClient {
     }
 
     // ============================================================
+    // 通用请求（咨询接口用）
+    // ============================================================
+
+    /** 原始响应：code=0 且 offline=true 表示根本没连上服务器。 */
+    public static final class ApiResult {
+        public final int code;
+        public final String body;
+        public final boolean offline;
+
+        ApiResult(int code, String body, boolean offline) {
+            this.code = code;
+            this.body = body == null ? "" : body;
+            this.offline = offline;
+        }
+
+        public boolean ok() { return !offline && code == 200; }
+
+        public String error() {
+            if (offline) return "服务器不可达";
+            try {
+                String err = new JSONObject(body).optString("error", "");
+                if (!err.isEmpty()) return err;
+            } catch (Exception ignored) {
+                // 非 JSON，用状态码兜底
+            }
+            return "服务返回 " + code;
+        }
+    }
+
+    /** 后台线程发请求，回调切回主线程。path 以 / 开头。 */
+    public static void requestAsync(Context context, String method, String path,
+                                    JSONObject body, String token, Cb<ApiResult> cb) {
+        final Context app = context.getApplicationContext();
+        EXEC.execute(() -> {
+            ApiResult result;
+            try {
+                Reply reply = request(app, method, path,
+                        body == null ? null : body.toString(), token);
+                result = new ApiResult(reply.code, reply.body, false);
+            } catch (IOException e) {
+                result = new ApiResult(0, "", true);
+            } catch (Exception e) {
+                result = new ApiResult(0, "", true);
+            }
+            final ApiResult out = result;
+            MAIN.post(() -> cb.done(out));
+        });
+    }
+
+    // ============================================================
     // HTTP 细节
     // ============================================================
 

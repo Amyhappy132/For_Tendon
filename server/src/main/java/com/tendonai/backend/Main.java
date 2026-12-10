@@ -35,6 +35,7 @@ public final class Main {
         store.bootstrap(config.get("bootstrap.admin.username", "admin"),
                 config.get("bootstrap.admin.password", "admin123"),
                 config.get("bootstrap.admin.display", "系统管理员"));
+        seedDoctors();
         sessions = new Sessions(config.getInt("session.ttlMinutes", 720));
         webDir = base.resolve("web");
         HttpUtil.setCors(config.get("cors.allowedOrigin", "*"));
@@ -42,7 +43,15 @@ public final class Main {
         int port = config.getInt("server.port", 8080);
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
         server.createContext("/", Main::handle);
-        server.setExecutor(Executors.newFixedThreadPool(Math.max(4, Runtime.getRuntime().availableProcessors())));
+        // HttpServer 自己的 dispatcher 是守护线程，线程池又是懒创建；
+        // 不预热的话 main 一返回 JVM 就退出（表现为启动日志打完立刻结束）。
+        java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(
+                Math.max(4, Runtime.getRuntime().availableProcessors()),
+                Math.max(4, Runtime.getRuntime().availableProcessors()),
+                0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+                new java.util.concurrent.LinkedBlockingQueue<>());
+        pool.prestartAllCoreThreads();
+        server.setExecutor(pool);
         server.start();
         System.out.println("TendonAI backend started: http://localhost:" + port);
         boolean zh = stdoutCanShowHan();
@@ -52,6 +61,7 @@ public final class Main {
             System.out.println("  运营端   http://localhost:" + port + "/operation");
             System.out.println("  存储模式 " + (memory ? "memory(演示)" : "mysql")
                     + "，数据库 " + (DB.available() ? "可用" : "不可用"));
+            System.out.println("  演示医生 doctor / doctor123（另有 doctor2、doctor3）");
         } else {
             // 控制台代码页（如 437/1252）无法编码汉字，System.out 会把每个汉字替换成 '?'，
             // 与其打出一排问号，不如退回英文，保证信息可读。
@@ -60,7 +70,23 @@ public final class Main {
             System.out.println("  Operation http://localhost:" + port + "/operation");
             System.out.println("  Store     " + (memory ? "memory(demo)" : "mysql")
                     + ", database " + (DB.available() ? "ok" : "unavailable"));
+            System.out.println("  Demo doctor: doctor / doctor123 (also doctor2, doctor3)");
         }
+    }
+
+    /** 首次启动的演示医生：账号已存在就跳过，不会覆盖改过的资料。 */
+    private static void seedDoctors() {
+        store.bootstrapDoctor("doctor", "doctor123", "李明远", "康复医学科", "主治医师",
+                "腱鞘炎保守治疗、腕关节功能康复", "每周一至周五在线，擅长作业治疗与支具方案");
+        store.bootstrapDoctor("doctor2", "doctor123", "陈静", "手外科", "副主任医师",
+                "腕管综合征、狭窄性腱鞘炎微创治疗", "周三、周五在线，主要处理需要手术评估的病例");
+        store.bootstrapDoctor("doctor3", "doctor123", "王珂", "中医科", "医师",
+                "针灸、推拿与中药外敷", "擅长保守理疗与疼痛管理");
+        // MySQL 模式下 app_user 原本是空的，App 登录会直接卡在「账号不存在」；
+        // appRegister 自带「已存在」判定，重复调用是幂等的。
+        AuthStore.Result demo = store.appRegister("patient@tendonai.cn", "123456",
+                "演示患者", true, policy, "127.0.0.1");
+        if (demo.ok()) System.out.println("[db] 已创建演示患者: patient@tendonai.cn / 123456");
     }
 
     /** 当前控制台能否真正显示汉字：看 System.out 实际使用的字符集能否编码中文。 */
@@ -119,6 +145,19 @@ public final class Main {
                 HttpUtil.json(ex, 400, HttpUtil.error("请求不是合法 JSON"));
                 return;
             }
+        }
+
+        if (path.equals("/api/doctors")) {
+            doctors(ex);
+            return;
+        }
+        if (path.startsWith("/api/consult/")) {
+            consultApi(ex, path, method, req);
+            return;
+        }
+        if (path.startsWith("/api/doctor/")) {
+            doctorChatApi(ex, path, method, req);
+            return;
         }
 
         switch (path) {
@@ -319,6 +358,153 @@ public final class Main {
             return;
         }
         HttpUtil.json(ex, 200, doctor ? DashboardData.doctor() : DashboardData.operation());
+    }
+
+    // ============================================================
+    // 医患咨询：App 选医生提问，医生端网页收件箱回复
+    // ============================================================
+
+    /** 可选医生列表：App 登录后拉这个列表弹选择框。 */
+    private static void doctors(HttpExchange ex) throws IOException {
+        Principal p = current(ex);
+        if (p == null) {
+            HttpUtil.json(ex, 401, HttpUtil.error("未登录"));
+            return;
+        }
+        HttpUtil.json(ex, 200, Map.of("ok", true, "doctors", Chat.doctors()));
+    }
+
+    /** 患者侧：我的会话线 + 收发消息。 */
+    private static void consultApi(HttpExchange ex, String path, String method,
+                                   Map<String, Object> req) throws IOException {
+        Principal p = current(ex);
+        if (p == null) {
+            HttpUtil.json(ex, 401, HttpUtil.error("未登录"));
+            return;
+        }
+        if (!"APP".equals(p.userType())) {
+            HttpUtil.json(ex, 403, HttpUtil.error("只有 App 患者账号可以发起咨询"));
+            return;
+        }
+        switch (path) {
+            case "/api/consult/threads" -> {
+                if ("GET".equals(method)) {
+                    HttpUtil.json(ex, 200, Map.of("ok", true,
+                            "threads", Chat.threadsForPatient(p.id())));
+                    return;
+                }
+                long doctorId = longOf(req, "doctorId", 0);
+                if (doctorId <= 0) {
+                    HttpUtil.json(ex, 400, HttpUtil.error("请选择一个医生"));
+                    return;
+                }
+                Map<String, Object> thread = Chat.openThread(p, doctorId);
+                if (thread == null) {
+                    HttpUtil.json(ex, 404, HttpUtil.error("医生不存在或已停诊"));
+                    return;
+                }
+                HttpUtil.json(ex, 200, Map.of("ok", true, "thread", thread));
+            }
+            case "/api/consult/messages" -> {
+                long threadId = "GET".equals(method)
+                        ? queryLong(ex, "threadId", 0) : longOf(req, "threadId", 0);
+                if (threadId <= 0) {
+                    HttpUtil.json(ex, 400, HttpUtil.error("缺少 threadId"));
+                    return;
+                }
+                if (!Chat.patientOwns(p, threadId)) {
+                    HttpUtil.json(ex, 403, HttpUtil.error("无权访问该会话"));
+                    return;
+                }
+                if ("GET".equals(method)) {
+                    long since = queryLong(ex, "sinceId", 0);
+                    HttpUtil.json(ex, 200, Map.of("ok", true, "messages",
+                            Chat.messages(threadId, since, Chat.PATIENT)));
+                    return;
+                }
+                Map<String, Object> msg = Chat.post(threadId, Chat.PATIENT, p.id(),
+                        Json.string(req, "body", ""));
+                if (msg == null) {
+                    HttpUtil.json(ex, 400, HttpUtil.error("消息不能为空"));
+                    return;
+                }
+                HttpUtil.json(ex, 200, Map.of("ok", true, "message", msg));
+            }
+            default -> HttpUtil.json(ex, 404, HttpUtil.error("NO_SUCH_API"));
+        }
+    }
+
+    /** 医生侧：收件箱、会话消息、回复。管理员可看全部医生的会话。 */
+    private static void doctorChatApi(HttpExchange ex, String path, String method,
+                                      Map<String, Object> req) throws IOException {
+        Principal p = current(ex);
+        if (p == null) {
+            HttpUtil.json(ex, 401, HttpUtil.error("未登录"));
+            return;
+        }
+        if (!p.canViewDoctor()) {
+            HttpUtil.json(ex, 403, HttpUtil.error("需要医生或管理员身份"));
+            return;
+        }
+        boolean all = "ADMIN".equals(p.role());
+        switch (path) {
+            case "/api/doctor/threads" -> HttpUtil.json(ex, 200, Map.of("ok", true,
+                    "threads", Chat.threadsForDoctor(p.id(), all)));
+            case "/api/doctor/messages" -> {
+                long threadId = "GET".equals(method)
+                        ? queryLong(ex, "threadId", 0) : longOf(req, "threadId", 0);
+                if (threadId <= 0) {
+                    HttpUtil.json(ex, 400, HttpUtil.error("缺少 threadId"));
+                    return;
+                }
+                if (!Chat.doctorCanView(p, threadId)) {
+                    HttpUtil.json(ex, 403, HttpUtil.error("这条会话不属于你"));
+                    return;
+                }
+                if ("GET".equals(method)) {
+                    long since = queryLong(ex, "sinceId", 0);
+                    HttpUtil.json(ex, 200, Map.of("ok", true, "messages",
+                            Chat.messages(threadId, since, Chat.DOCTOR)));
+                    return;
+                }
+                Map<String, Object> msg = Chat.post(threadId, Chat.DOCTOR, p.id(),
+                        Json.string(req, "body", ""));
+                if (msg == null) {
+                    HttpUtil.json(ex, 400, HttpUtil.error("回复内容不能为空"));
+                    return;
+                }
+                HttpUtil.json(ex, 200, Map.of("ok", true, "message", msg));
+            }
+            default -> HttpUtil.json(ex, 404, HttpUtil.error("NO_SUCH_API"));
+        }
+    }
+
+    private static long longOf(Map<String, Object> req, String key, long def) {
+        Object v = req.get(key);
+        if (v instanceof Number n) return n.longValue();
+        if (v instanceof String s) {
+            try {
+                return Long.parseLong(s.trim());
+            } catch (NumberFormatException ignored) {
+                return def;
+            }
+        }
+        return def;
+    }
+
+    private static long queryLong(HttpExchange ex, String key, long def) {
+        String raw = ex.getRequestURI().getRawQuery();
+        if (raw == null || raw.isEmpty()) return def;
+        for (String part : raw.split("&")) {
+            int i = part.indexOf('=');
+            if (i <= 0 || !part.substring(0, i).equals(key)) continue;
+            try {
+                return Long.parseLong(java.net.URLDecoder.decode(part.substring(i + 1), "UTF-8"));
+            } catch (Exception ignored) {
+                return def;
+            }
+        }
+        return def;
     }
 
     private static Principal current(HttpExchange ex) {
