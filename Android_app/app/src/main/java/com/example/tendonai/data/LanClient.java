@@ -153,6 +153,25 @@ public final class LanClient {
         return request(c, "POST", "/api/alerts", b);
     }
 
+    // ---------------------------------------------------------------- AI 代理
+
+    /** 查询主机端是否已由管理员配置 DeepSeek Key（只返回布尔，不含任何 Key 内容）。 */
+    public static Resp aiStatus(Context c) throws IOException {
+        return request(c, "GET", "/api/ai/status", null);
+    }
+
+    /**
+     * 经局域网主机代理调用 DeepSeek：Key 只存在主机端，客户端拿不到明文。
+     * messages 为 [{"role":"system|user|assistant","content":"..."}]。
+     */
+    public static Resp aiChat(Context c, JSONArray messages) throws IOException {
+        JSONObject b = new JSONObject();
+        try {
+            b.put("messages", messages);
+        } catch (JSONException ignored) { }
+        return request(c, "POST", "/api/ai/chat", b);
+    }
+
     // ---------------------------------------------------------------- 底层
 
     private static JSONObject body(String user, String pass) throws IOException {

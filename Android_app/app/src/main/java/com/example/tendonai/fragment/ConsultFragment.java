@@ -37,6 +37,9 @@ import com.example.tendonai.data.ConsultStore;
 import com.example.tendonai.data.DeviceReporter;
 import com.example.tendonai.data.LanClient;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -599,12 +602,76 @@ public class ConsultFragment extends Fragment {
     // ============================================================
 
     private void requestAi(String text) {
+        List<ChatMessage> payload = buildAiContext(text);
+        // 1) 已接入局域网主机：优先走主机代理（Key 由管理员在管理端配置，客户端不持有）
+        if (BackendConfig.loggedIn(requireContext())) {
+            requestAiViaHost(payload, text);
+            return;
+        }
+        requestAiDirect(payload, text);
+    }
+
+    /** 走主机代理：服务端持 Key 调 DeepSeek，返回内容；失败再按原有路径兜底。 */
+    private void requestAiViaHost(final List<ChatMessage> payload, final String text) {
+        final android.content.Context ctx = requireContext().getApplicationContext();
+        new Thread(() -> {
+            boolean ok = false;
+            String reply = null;
+            String unreachable = null;
+            try {
+                JSONArray arr = new JSONArray();
+                for (ChatMessage m : payload) {
+                    JSONObject o = new JSONObject();
+                    o.put("role", m.role);
+                    o.put("content", m.content);
+                    arr.put(o);
+                }
+                LanClient.Resp r = LanClient.aiChat(ctx, arr);
+                if (r.ok()) {
+                    reply = r.str("content");
+                    ok = reply != null && !reply.trim().isEmpty();
+                } else {
+                    String err = r.str("error");
+                    // no_key：管理员还没配；其他：模型服务异常
+                    unreachable = r.msg();
+                    if ("no_key".equals(err)) {
+                        unreachable = "管理员尚未配置 DeepSeek API Key";
+                    }
+                }
+            } catch (IOException | org.json.JSONException e) {
+                unreachable = e.getMessage();
+            }
+
+            final boolean fok = ok;
+            final String freply = reply;
+            final String funreach = unreachable;
+            if (!isAdded()) return;
+            requireActivity().runOnUiThread(() -> {
+                if (fok) {
+                    append(ConsultMessage.SENDER_AI, freply);
+                    return;
+                }
+                // 主机不可用/未配置：尝试本机已编译的 Key（若启用），否则回落到本机导诊引擎
+                if (BuildConfig.DEEPSEEK_API_KEY != null && !BuildConfig.DEEPSEEK_API_KEY.trim().isEmpty()) {
+                    requestAiDirect(payload, text);
+                } else {
+                    if (funreach != null && funreach.contains("API Key")) {
+                        append(ConsultMessage.SENDER_SYSTEM, funreach);
+                    }
+                    fallbackAi(text);
+                }
+            });
+        }, "wg-ai").start();
+    }
+
+    /** 原有的直连路径：使用 BuildConfig 注入的 Key（命令行/本地配置注入，不写死源码）。 */
+    private void requestAiDirect(List<ChatMessage> payload, final String text) {
         String key = BuildConfig.DEEPSEEK_API_KEY;
         if (key == null || key.trim().isEmpty()) {
             fallbackAi(text);
             return;
         }
-        deepSeek.chat(key.trim(), buildAiContext(text), new DeepSeekClient.Callback() {
+        deepSeek.chat(key.trim(), payload, new DeepSeekClient.Callback() {
             @Override
             public void onSuccess(String answer) {
                 if (!isAdded() || getView() == null) return;
@@ -635,7 +702,7 @@ public class ConsultFragment extends Fragment {
                 ctx.add(ChatMessage.assistant(m.text));
             }
         }
-        ctx.add(ChatMessage.user(text));
+        // send() 已把用户这句话 append 进 messages，上面循环已包含，不能再补一遍
         return ctx;
     }
 
