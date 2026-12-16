@@ -23,14 +23,24 @@ import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.example.tendonai.BuildConfig;
 import com.example.tendonai.R;
+import com.example.tendonai.ai.ChatMessage;
+import com.example.tendonai.ai.DeepSeekClient;
 import com.example.tendonai.data.BackendClient;
+import com.example.tendonai.data.BackendConfig;
 import com.example.tendonai.data.ConsultApi;
 import com.example.tendonai.data.ConsultCloud;
 import com.example.tendonai.data.ConsultMessage;
 import com.example.tendonai.data.ConsultSession;
 import com.example.tendonai.data.ConsultStore;
+import com.example.tendonai.data.DeviceReporter;
+import com.example.tendonai.data.LanClient;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -56,6 +66,16 @@ public class ConsultFragment extends Fragment {
     private List<ConsultMessage> messages;
     private ChatAdapter adapter;
     private int mode = MODE_AI;
+    private DeepSeekClient deepSeek;
+
+    /** AI 咨询的系统提示词：只谈手腕健康，不做诊断、不给处方。 */
+    private static final String AI_SYSTEM_PROMPT =
+            "你是\"腱鞘AI助手\"，服务于腱鞘炎的预防与康复。"
+            + "只回答与手腕健康、康复训练、休息节奏、护腕设备使用相关的问题。"
+            + "要求：1) 不做医学诊断、不开具处方；"
+            + "2) 给出可执行建议（动作、时长、频率）；"
+            + "3) 出现持续剧痛、麻木、红肿发热时，明确建议尽快就医；"
+            + "4) 中文回答，简洁分点，避免夸大。";
 
     private View cardLogin;
     private View cardAccount;
@@ -94,6 +114,7 @@ public class ConsultFragment extends Fragment {
 
         session = ConsultSession.get(requireContext());
         store = ConsultStore.get(requireContext());
+        deepSeek = new DeepSeekClient();
 
         cardLogin = view.findViewById(R.id.cardLogin);
         cardAccount = view.findViewById(R.id.cardAccount);
@@ -127,6 +148,9 @@ public class ConsultFragment extends Fragment {
         view.findViewById(R.id.btnLogin).setOnClickListener(v -> showLoginDialog());
         view.findViewById(R.id.btnLogout).setOnClickListener(v -> {
             ConsultCloud.resetAgentMemory(requireContext(), session.user());
+            // 先停局域网上报并撤销主机会话，再清本地登录态
+            DeviceReporter.get(requireContext()).stop();
+            LanClient.logout(requireContext().getApplicationContext());
             session.logout();
             refreshLoginUi();
             toast(R.string.consult_logout_ok);
@@ -178,6 +202,8 @@ public class ConsultFragment extends Fragment {
     @Override
     public void onDestroyView() {
         pollHandler.removeCallbacks(pollTask);
+        // 释放 DeepSeek 的线程池，避免离开页面后还挂着连接
+        if (deepSeek != null) deepSeek.shutdown();
         super.onDestroyView();
     }
 
@@ -199,6 +225,22 @@ public class ConsultFragment extends Fragment {
         serverRow.setOnClickListener(v -> showServerDialog(() ->
                 serverRow.setText(getString(R.string.consult_server_fmt,
                         BackendClient.baseUrl(requireContext())))));
+
+        // 局域网主机（与 PC 端三端共用同一个 wristguard.db）：可选，勾选才接入
+        CheckBox lanBox = body.findViewById(R.id.cbLan);
+        EditText lanHost = body.findViewById(R.id.etLanHost);
+        EditText lanPair = body.findViewById(R.id.etLanPair);
+        lanHost.setText(BackendConfig.base(requireContext()));
+        lanPair.setText(BackendConfig.pair(requireContext()));
+        lanBox.setChecked(BackendConfig.configured(requireContext()));
+        lanBox.setOnCheckedChangeListener((b, checked) -> {
+            int vis = checked ? View.VISIBLE : View.GONE;
+            lanHost.setVisibility(vis);
+            lanPair.setVisibility(vis);
+        });
+        int lanVis = lanBox.isChecked() ? View.VISIBLE : View.GONE;
+        lanHost.setVisibility(lanVis);
+        lanPair.setVisibility(lanVis);
 
         AlertDialog dialog = new AlertDialog.Builder(requireContext())
                 .setTitle(R.string.consult_login_title)
@@ -240,9 +282,11 @@ public class ConsultFragment extends Fragment {
                     // 先落登录态：即使请求返回时页面已被销毁，授权事实也不能丢
                     if (r.ok) {
                         session.login(a, ConsultSession.POLICY_VERSION, r.token, r.name);
+                        connectLanIfNeeded(lanBox, lanHost, lanPair, a, p);
                     } else if (r.offline) {
                         // 后端不可达才降级：本地仍可咨询，但资料与消息都不上云
                         session.login(a, ConsultSession.POLICY_VERSION, "", "");
+                        connectLanIfNeeded(lanBox, lanHost, lanPair, a, p);
                     }
                     if (!isAdded()) return;
                     positive.setEnabled(true);
@@ -265,6 +309,72 @@ public class ConsultFragment extends Fragment {
             });
         });
         dialog.show();
+    }
+
+    /**
+     * 可选：把账号与腕带检测数据同步到局域网 PC 主机（管理端），与医生端/管理端共用一份库。
+     *
+     * 单独一条链路，不复用 ConsultSession.token()——那是云端后端的 Bearer token，
+     * 两者协议不同（局域网主机走 Cookie wg_session + X-Pair-Code），混用会互相 401。
+     * 失败不影响本机咨询，只提示一句。
+     */
+    private void connectLanIfNeeded(CheckBox box, EditText hostInput, EditText pairInput,
+                                    String account, String password) {
+        if (box == null || !box.isChecked()) return;
+
+        final String base = normalizeLanBase(hostInput.getText().toString());
+        final String pair = pairInput.getText().toString().trim();
+        if (base.isEmpty()) {
+            append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_lan_need_host));
+            return;
+        }
+
+        BackendConfig.saveServer(requireContext(), base, pair);
+        final android.content.Context ctx = requireContext().getApplicationContext();
+
+        new Thread(() -> {
+            String err = null;
+            try {
+                LanClient.Resp r = LanClient.loginOrRegister(ctx, account, password);
+                if (!r.ok()) {
+                    err = r.msg();
+                } else {
+                    LanClient.Resp me = LanClient.me(ctx);
+                    if (me.ok()) {
+                        String pid = me.patient().optString("id", "");
+                        if (!pid.isEmpty()) BackendConfig.savePatient(ctx, pid);
+                    }
+                }
+            } catch (IOException e) {
+                err = e.getMessage() == null ? "网络不可达" : e.getMessage();
+            }
+
+            final String ferr = err;
+            if (!isAdded()) return;
+            requireActivity().runOnUiThread(() -> {
+                if (ferr == null) {
+                    append(ConsultMessage.SENDER_SYSTEM,
+                            getString(R.string.consult_lan_ok_fmt, BackendConfig.base(requireContext())));
+                    // 账号就绪后开始 1Hz 上报腕带数据
+                    DeviceReporter.get(requireContext()).start();
+                } else {
+                    append(ConsultMessage.SENDER_SYSTEM,
+                            getString(R.string.consult_lan_fail_fmt, ferr));
+                }
+            });
+        }, "wg-lan-login").start();
+    }
+
+    /** 只填 IP 时自动补 http:// 与默认端口 8770（管理端主机端口）。 */
+    private static String normalizeLanBase(String s) {
+        if (s == null) return "";
+        String v = s.trim();
+        if (v.isEmpty()) return "";
+        String scheme = v.startsWith("https://") ? "https://" : "http://";
+        String host = v.replaceFirst("^https?://", "").replaceAll("/+$", "");
+        if (host.isEmpty()) return "";
+        boolean hasPort = host.matches(".*:\\d+$");
+        return scheme + host + (hasPort ? "" : ":8770");
     }
 
     private void refreshLoginUi() {
@@ -460,10 +570,7 @@ public class ConsultFragment extends Fragment {
         append(ConsultMessage.SENDER_ME, text);
 
         if (mode == MODE_AI) {
-            ConsultCloud.requestAi(requireContext(), text, result -> {
-                if (!isAdded() || getView() == null) return;
-                append(ConsultMessage.SENDER_AI, result);
-            });
+            requestAi(text);
             return;
         }
 
@@ -487,6 +594,123 @@ public class ConsultFragment extends Fragment {
                 append(ConsultMessage.SENDER_SYSTEM,
                         getString(R.string.consult_send_fail_fmt, r.error));
             }
+        });
+    }
+
+    // ============================================================
+    // AI 咨询：DeepSeek 优先，失败/未配置回落到本机 Agent
+    // ============================================================
+
+    private void requestAi(String text) {
+        List<ChatMessage> payload = buildAiContext(text);
+        // 1) 已接入局域网主机：优先走主机代理（Key 由管理员在管理端配置，客户端不持有）
+        if (BackendConfig.loggedIn(requireContext())) {
+            requestAiViaHost(payload, text);
+            return;
+        }
+        requestAiDirect(payload, text);
+    }
+
+    /** 走主机代理：服务端持 Key 调 DeepSeek，返回内容；失败再按原有路径兜底。 */
+    private void requestAiViaHost(final List<ChatMessage> payload, final String text) {
+        final android.content.Context ctx = requireContext().getApplicationContext();
+        new Thread(() -> {
+            boolean ok = false;
+            String reply = null;
+            String unreachable = null;
+            try {
+                JSONArray arr = new JSONArray();
+                for (ChatMessage m : payload) {
+                    JSONObject o = new JSONObject();
+                    o.put("role", m.role);
+                    o.put("content", m.content);
+                    arr.put(o);
+                }
+                LanClient.Resp r = LanClient.aiChat(ctx, arr);
+                if (r.ok()) {
+                    reply = r.str("content");
+                    ok = reply != null && !reply.trim().isEmpty();
+                } else {
+                    String err = r.str("error");
+                    // no_key：管理员还没配；其他：模型服务异常
+                    unreachable = r.msg();
+                    if ("no_key".equals(err)) {
+                        unreachable = "管理员尚未配置 DeepSeek API Key";
+                    }
+                }
+            } catch (IOException | org.json.JSONException e) {
+                unreachable = e.getMessage();
+            }
+
+            final boolean fok = ok;
+            final String freply = reply;
+            final String funreach = unreachable;
+            if (!isAdded()) return;
+            requireActivity().runOnUiThread(() -> {
+                if (fok) {
+                    append(ConsultMessage.SENDER_AI, freply);
+                    return;
+                }
+                // 主机不可用/未配置：尝试本机已编译的 Key（若启用），否则回落到本机导诊引擎
+                if (BuildConfig.DEEPSEEK_API_KEY != null && !BuildConfig.DEEPSEEK_API_KEY.trim().isEmpty()) {
+                    requestAiDirect(payload, text);
+                } else {
+                    if (funreach != null && funreach.contains("API Key")) {
+                        append(ConsultMessage.SENDER_SYSTEM, funreach);
+                    }
+                    fallbackAi(text);
+                }
+            });
+        }, "wg-ai").start();
+    }
+
+    /** 原有的直连路径：使用 BuildConfig 注入的 Key（命令行/本地配置注入，不写死源码）。 */
+    private void requestAiDirect(List<ChatMessage> payload, final String text) {
+        String key = BuildConfig.DEEPSEEK_API_KEY;
+        if (key == null || key.trim().isEmpty()) {
+            fallbackAi(text);
+            return;
+        }
+        deepSeek.chat(key.trim(), payload, new DeepSeekClient.Callback() {
+            @Override
+            public void onSuccess(String answer) {
+                if (!isAdded() || getView() == null) return;
+                append(ConsultMessage.SENDER_AI, answer);
+            }
+
+            @Override
+            public void onError(String message) {
+                if (!isAdded() || getView() == null) return;
+                // 网络/额度/鉴权失败都回落，保证断网也能拿到本机建议
+                append(ConsultMessage.SENDER_SYSTEM,
+                        "在线模型暂不可用（" + message + "），已切换本机建议");
+                fallbackAi(text);
+            }
+        });
+    }
+
+    /** 取最近 12 条对话做上下文，避免 token 越滚越大。 */
+    private List<ChatMessage> buildAiContext(String text) {
+        List<ChatMessage> ctx = new ArrayList<>();
+        ctx.add(ChatMessage.system(AI_SYSTEM_PROMPT));
+        int from = Math.max(0, messages.size() - 12);
+        for (int i = from; i < messages.size(); i++) {
+            ConsultMessage m = messages.get(i);
+            if (m.sender == ConsultMessage.SENDER_ME) {
+                ctx.add(ChatMessage.user(m.text));
+            } else if (m.sender == ConsultMessage.SENDER_AI) {
+                ctx.add(ChatMessage.assistant(m.text));
+            }
+        }
+        // send() 已把用户这句话 append 进 messages，上面循环已包含，不能再补一遍
+        return ctx;
+    }
+
+    /** 本机导诊引擎兜底：不需要联网，也不需要 Key。 */
+    private void fallbackAi(String text) {
+        ConsultCloud.requestAi(requireContext(), text, result -> {
+            if (!isAdded() || getView() == null) return;
+            append(ConsultMessage.SENDER_AI, result);
         });
     }
 

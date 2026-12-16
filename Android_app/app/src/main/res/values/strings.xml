@@ -549,6 +549,14 @@
     <string name="consult_password_hint">密码</string>
     <string name="consult_agree_label">我已阅读并同意《数据上传与隐私说明》</string>
     <string name="consult_login_note">登录会写入云端授权记录；后端不可达时退回本地登录，资料暂存本机。</string>
+
+    <!-- 局域网主机（可选）：与患者端/医生端/管理端共用同一个 wristguard.db -->
+    <string name="consult_lan_label">同时接入局域网主机（与电脑三端共用数据）</string>
+    <string name="consult_lan_host_hint">主机地址，如 192.168.1.8:8770</string>
+    <string name="consult_lan_pair_hint">6 位配对码（管理端界面可见）</string>
+    <string name="consult_lan_need_host">请填写局域网主机地址，如 192.168.1.8:8770</string>
+    <string name="consult_lan_ok_fmt">已接入局域网主机 %1$s，腕带数据将实时同步</string>
+    <string name="consult_lan_fail_fmt">局域网主机接入失败：%1$s（不影响本机咨询）</string>
     <string name="consult_cancel">取消</string>
     <string name="consult_login_agree">登录并同意</string>
     <string name="consult_logging_in">登录中…</string>

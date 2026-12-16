@@ -2,6 +2,17 @@ plugins {
     id 'com.android.application'
 }
 
+// DeepSeek API Key 不硬编码进仓库：
+//   优先取环境变量 DEEPSEEK_API_KEY，其次取 local.properties 里的同名项。
+//   两者都没有时注入空串，App 运行期会跳过在线模型、直接走本机导诊引擎。
+def deepseekKey = System.getenv("DEEPSEEK_API_KEY") ?: ""
+def localPropsFile = rootProject.file("local.properties")
+if (!deepseekKey && localPropsFile.exists()) {
+    def props = new java.util.Properties()
+    localPropsFile.withInputStream { props.load(it) }
+    deepseekKey = props.getProperty("DEEPSEEK_API_KEY", "")
+}
+
 android {
     namespace 'com.example.tendonai'
     compileSdk 34
@@ -12,6 +23,7 @@ android {
         targetSdk 34
         versionCode 1
         versionName "1.0"
+        buildConfigField "String", "DEEPSEEK_API_KEY", "\"${deepseekKey}\""
     }
 
     buildTypes {
@@ -33,6 +45,8 @@ android {
 
     buildFeatures {
         viewBinding true
+        // DeepSeek Key 通过 BuildConfig 注入，必须显式开启
+        buildConfig true
     }
 }
 
