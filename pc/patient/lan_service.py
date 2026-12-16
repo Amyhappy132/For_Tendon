@@ -39,17 +39,24 @@ def make_pair_code(n=6):
 class Beacon(threading.Thread):
     """定时向局域网广播本服务的存在。"""
 
-    def __init__(self, port, name, pair_required):
+    def __init__(self, port, name, pair_required, auto_fn=None):
         super().__init__(daemon=True)
         self.port = port
         self.srv_name = name
         self.pair_required = pair_required
+        # auto_fn：动态读取「允许自动配对」开关（管理员可在运行期切换）
+        self.auto_fn = auto_fn or (lambda: False)
         self._stop = threading.Event()
 
     def _payload(self):
+        try:
+            auto = bool(self.auto_fn())
+        except Exception:                                  # noqa: BLE001
+            auto = False
         return json.dumps({
             "app": APP_ID, "name": self.srv_name, "ip": get_lan_ip(),
             "port": self.port, "pair": bool(self.pair_required),
+            "auto": auto,
             "ts": int(time.time()), "ver": 1,
         }, ensure_ascii=False).encode("utf-8")
 
@@ -107,6 +114,8 @@ class LanState:
         self.name = name
         self.port = port
         self.pair_code = pair_code or None
+        # 管理员开关：允许 App 免配对码自动接入（默认关闭，持久化在 app_settings）
+        self.auto_pair = False
         self.presence = {}                                  # device_id -> dict
         self._lock = threading.Lock()
         self._fails = {}                                    # ip -> [count, window_start]

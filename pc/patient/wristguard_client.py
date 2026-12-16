@@ -2580,6 +2580,9 @@ class WristGuardHandler(BaseHTTPRequestHandler):
             return True
         if self._auth_user():
             return True
+        # 管理员开启「自动配对」后，App 自动配对成功会带 X-Auto-Pair: 1 走登录/注册
+        if lan.auto_pair and self.headers.get("X-Auto-Pair") == "1":
+            return True
         code = self.headers.get("X-Pair-Code") or (body or {}).get("pair_code")
         if lan.check_pair(code, self.client_address[0]):
             return True
@@ -2682,6 +2685,18 @@ class WristGuardHandler(BaseHTTPRequestHandler):
             self._json({"ok": True, "apikey": apikey_store.status()})
             return True
 
+        if path == "/api/admin/lan":
+            if user.get("role") != "admin":
+                return self._forbid("仅管理员可管理局域网设置") or True
+            lan = self._lan
+            self._json({"ok": True, "lan": {
+                "auto_pair": bool(lan and lan.auto_pair),
+                "pair_required": bool(lan and lan.pair_required),
+                "name": lan.name if lan else "",
+                "port": lan.port if lan else None,
+            }})
+            return True
+
         if path == "/api/ai/status":
             # 任何已登录用户可查「是否已配置」，但拿不到任何 Key 内容
             self._json({"ok": True, "configured": apikey_store.has_key()})
@@ -2759,6 +2774,22 @@ class WristGuardHandler(BaseHTTPRequestHandler):
                 return self._forbid("仅医生或管理员可确认") or True
             ok = data_db.ack_alert(aid, user["id"])
             self._json({"ok": ok, "msg": "已确认" if ok else "该告警已确认或不存在"})
+            return True
+
+        if path == "/api/admin/lan/auto-pair":
+            if user.get("role") != "admin":
+                return self._forbid("仅管理员可管理局域网设置") or True
+            enabled = bool(body.get("enabled")) if isinstance(body, dict) else False
+            _lan_auto_pair_set(enabled, user)
+            lan = self._lan
+            if lan is not None:
+                lan.auto_pair = enabled
+            self._json({"ok": True, "lan": {
+                "auto_pair": enabled,
+                "pair_required": bool(lan and lan.pair_required),
+                "name": lan.name if lan else "",
+                "port": lan.port if lan else None,
+            }})
             return True
 
         if path == "/api/admin/apikey":
@@ -2878,6 +2909,7 @@ class WristGuardHandler(BaseHTTPRequestHandler):
                         "name": lan.name if lan else "WristGuard",
                         "port": lan.port if lan else self.server.server_address[1],
                         "pair_required": bool(lan and lan.pair_required),
+                        "auto_pair": bool(lan and lan.auto_pair),
                         "lan_ip": lan_service.get_lan_ip()})
             return
         if path == "/api/auth/me":
@@ -2936,6 +2968,11 @@ class WristGuardHandler(BaseHTTPRequestHandler):
             lan = self._lan
             if not lan or not lan.pair_required:
                 self._json({"ok": True, "server": "local"})
+                return
+            # 自动配对：管理员在管理端开启开关后，App 带 auto=true 即免码接入
+            if lan.auto_pair and body.get("auto") is True:
+                self._json({"ok": True, "server": lan.name, "port": lan.port,
+                            "auto": True})
                 return
             if lan.check_pair(body.get("code"), self.client_address[0]):
                 self._json({"ok": True, "server": lan.name, "port": lan.port})
@@ -3098,12 +3135,53 @@ def pick_port(start=8765, tries=12):
     return None
 
 
+LAN_AUTO_PAIR_KEY = "lan_auto_pair"
+
+
+def _lan_auto_pair_get():
+    """读取「允许自动配对」开关。
+
+    默认开启：安卓端已移除配对码流程，统一用账号密码登录（与患者端一致），
+    它依赖自动配对接入主机；管理员可在管理端面板显式关闭（写 '0'）恢复严格模式。
+    """
+    try:
+        with auth_db.connect() as c:
+            row = c.execute("SELECT value FROM app_settings WHERE key=?",
+                            (LAN_AUTO_PAIR_KEY,)).fetchone()
+        if not row:
+            return True
+        return str(row["value"]) != "0"
+    except Exception:                                      # noqa: BLE001
+        return True
+
+
+def _lan_auto_pair_set(enabled, user):
+    """持久化开关并写审计（只记开关状态，不含敏感值）。"""
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    val = "1" if enabled else "0"
+    with auth_db.connect() as c:
+        c.execute(
+            "INSERT INTO app_settings(key, value, updated_at, updated_by) VALUES(?,?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+            "updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+            (LAN_AUTO_PAIR_KEY, val, now, (user or {}).get("id")))
+        try:
+            c.execute("INSERT INTO audit_log(user_id, action, detail, created_at) "
+                      "VALUES(?,?,?,?)",
+                      ((user or {}).get("id"), "lan.auto_pair",
+                       "enabled={}".format(1 if enabled else 0), now))
+        except Exception:                                  # noqa: BLE001
+            pass
+
+
 def build_server(port, engine, host="127.0.0.1", lan_state=None):
     try:
         if not auth_db.DB_PATH:
             auth_db.init_db(os.path.join(core.LOG_DIR, "wristguard.db"))
         data_db.init_db()
         apikey_store.init_db()
+        if lan_state is not None:
+            lan_state.auto_pair = _lan_auto_pair_get()
     except Exception:                                      # noqa: BLE001
         pass
     server = ThreadingHTTPServer((host, port), WristGuardHandler)
@@ -3219,7 +3297,8 @@ def main():
         pair_code = args.pair_code if args.pair_code is not None \
             else lan_service.make_pair_code()
         lan_state = lan_service.LanState(name, port, pair_code)
-        beacon = lan_service.Beacon(port, name, lan_state.pair_required)
+        beacon = lan_service.Beacon(port, name, lan_state.pair_required,
+                                    auto_fn=lambda: lan_state.auto_pair)
 
     if args.host_only and lan_state is not None:
         info = {"port": port, "pair_code": lan_state.pair_code,
