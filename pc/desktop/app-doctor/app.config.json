@@ -1,0 +1,10 @@
+{
+  "productName": "腱鞘炎智能护腕-医生端",
+  "appId": "com.rehab.brace.doctor",
+  "windowTitle": "腱鞘炎智能护腕 · 医生工作台",
+  "width": 1320,
+  "height": 880,
+  "minWidth": 1040,
+  "minHeight": 680,
+  "backgroundColor": "#f5f7fa"
+}

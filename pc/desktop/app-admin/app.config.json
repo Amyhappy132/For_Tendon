@@ -1,0 +1,10 @@
+{
+  "productName": "腱鞘炎智能护腕-管理端",
+  "appId": "com.rehab.brace.admin",
+  "windowTitle": "腱鞘炎智能护腕 · 管理平台",
+  "width": 1440,
+  "height": 900,
+  "minWidth": 1120,
+  "minHeight": 700,
+  "backgroundColor": "#f5f7fa"
+}
