@@ -520,8 +520,8 @@
     <string name="consult_subtitle">AI 与人工在同一条对话里，随时切换</string>
 
     <string name="consult_login_card_title">登录后开始咨询</string>
-    <string name="consult_login_card_consent">登录即表示你同意将本机康复数据上传至云端数据库，用于生成咨询建议与人工问诊归档。你可以随时退出登录。</string>
-    <string name="consult_login_action">登录并同意</string>
+    <string name="consult_login_card_consent">登录后，账号与腕带检测数据会写入局域网主机（管理端）的同一数据库，与医生端、管理端共用一份；首次使用可直接注册。</string>
+    <string name="consult_login_action">去「我的」登录 / 注册</string>
     <string name="consult_account_fmt">已登录：%1$s</string>
     <string name="consult_consent_fmt">已授权上传 · %1$s</string>
     <string name="consult_logout">退出</string>
@@ -613,7 +613,7 @@
 
     <!-- ===== 我的 / 用户资料 ===== -->
     <string name="profile_title">我的</string>
-    <string name="profile_subtitle">资料越完整，建议与风险评估越贴合你的情况</string>
+    <string name="profile_subtitle">管理账户信息与个人设备</string>
     <string name="profile_name_unset">未设置姓名</string>
     <string name="profile_account_guest">未登录 · 资料仅保存在本机</string>
     <string name="profile_state_logged">已登录 · 资料可同步到云端</string>
@@ -621,7 +621,7 @@
     <string name="profile_state_guest">资料仅保存在本机 · 登录后可同步</string>
     <string name="profile_login_action">去登录</string>
     <string name="profile_logout">退出</string>
-    <string name="profile_logout_ok">已退出登录，资料仍保存在本机</string>
+    <string name="profile_logout_ok">已退出登录</string>
 
     <string name="profile_section_basic">基本信息</string>
     <string name="profile_label_name">姓名</string>
@@ -639,7 +639,7 @@
     <string name="profile_opt_female">女</string>
     <string name="profile_opt_left">左手</string>
     <string name="profile_opt_right">右手</string>
-    <string name="profile_save">保存资料</string>
+    <string name="profile_save">保存</string>
     <string name="profile_saving">保存中…</string>
 
     <string name="profile_sync_need_login">已保存到本机 · 登录后可同步云端</string>
@@ -661,4 +661,49 @@
     <string name="profile_server_note">模拟器用 10.0.2.2 指向电脑；真机填电脑局域网 IP（如 http://192.168.1.10:8080）。保存资料时一起生效。</string>
     <string name="profile_footer">资料随登录授权上传，仅用于咨询建议、风险评估与医生端参考。</string>
     <string name="profile_avatar">头像</string>
+    <string name="profile_account_title">账户信息</string>
+    <string name="profile_tab_login">登录</string>
+    <string name="profile_tab_register">注册</string>
+    <string name="profile_username_hint">用户名（与电脑端患者端一致）</string>
+    <string name="profile_password_hint">密码（8 位以上，含字母和数字）</string>
+    <string name="profile_password2_hint">再次输入密码</string>
+    <string name="profile_consent_label">我已阅读并同意《数据上传与隐私说明》</string>
+    <string name="profile_login_btn">登录</string>
+    <string name="profile_register_btn">注册并登录</string>
+    <string name="profile_logging_in">登录中…</string>
+    <string name="profile_registering">注册中…</string>
+    <string name="profile_host_searching">正在自动搜索局域网主机…</string>
+    <string name="profile_host_ready_fmt">已连接主机：%1$s</string>
+    <string name="profile_host_retry">重新搜索</string>
+    <string name="profile_host_manual">手动填写主机地址</string>
+    <string name="profile_host_manual_hint">主机地址，如 192.168.1.8:8770</string>
+    <string name="profile_host_manual_saved">主机地址已保存</string>
+    <string name="profile_host_manual_bad">主机地址格式不正确</string>
+    <string name="profile_err_username">请输入用户名</string>
+    <string name="profile_err_password">请输入密码</string>
+    <string name="profile_err_password2">两次输入的密码不一致</string>
+    <string name="profile_err_consent">请先勾选同意《数据上传与隐私说明》</string>
+    <string name="profile_err_host">尚未连接主机，请等待自动搜索或手动填写主机地址</string>
+    <string name="profile_err_pair_off">主机已关闭免配对登录，请在管理端「API Key 设置」面板开启「允许自动配对」</string>
+    <string name="profile_login_ok">登录成功</string>
+    <string name="profile_register_ok">注册成功，已自动登录</string>
+    <string name="profile_logout_btn">退出登录</string>
+    <string name="profile_account_name_fmt">账号：%1$s</string>
+    <string name="profile_account_role">身份：患者</string>
+    <string name="profile_role_patient">身份：患者</string>
+    <string name="profile_role_doctor">身份：医生</string>
+    <string name="profile_role_admin">身份：管理员</string>
+    <string name="profile_account_host_fmt">主机：%1$s</string>
+    <string name="profile_account_consent_fmt">授权时间：%1$s</string>
+    <string name="profile_device_title">个人设备</string>
+    <string name="profile_device_band">腕带（蓝牙）</string>
+    <string name="profile_device_addr_fmt">设备地址：%1$s</string>
+    <string name="profile_device_addr_none">设备地址：未绑定</string>
+    <string name="profile_device_manage">管理手环连接</string>
+    <string name="profile_band_connected">已连接</string>
+    <string name="profile_band_connecting">连接中…</string>
+    <string name="profile_band_scanning">扫描中…</string>
+    <string name="profile_band_disconnected">未连接</string>
+    <string name="profile_band_bound">已绑定 · 未连接</string>
+    <string name="consult_login_need_profile">请先在「我的」页登录或注册账号</string>
 </resources>

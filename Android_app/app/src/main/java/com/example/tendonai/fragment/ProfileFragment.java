@@ -1,74 +1,79 @@
 package com.example.tendonai.fragment;
 
+import android.graphics.Typeface;
 import android.os.Bundle;
+import android.text.InputType;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
 import com.example.tendonai.MainActivity;
 import com.example.tendonai.R;
-import com.example.tendonai.data.BackendClient;
-import com.example.tendonai.data.ConsultCloud;
+import com.example.tendonai.ble.BleManager;
+import com.example.tendonai.data.LanClient;
+import com.example.tendonai.data.BackendConfig;
 import com.example.tendonai.data.ConsultSession;
-import com.example.tendonai.data.ProfileStore;
-import com.example.tendonai.data.UserProfile;
+import com.example.tendonai.data.DeviceReporter;
+import com.example.tendonai.data.LanConnector;
 
+import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
 /**
- * 「我的」页：编辑个人资料并同步云端。
+ * 「我的」页：账户信息 + 个人设备。
  *
- * 数据流向：
- *   填写 → 先存本机（未登录也能用）→ 已登录且有 token 时 POST /api/user/profile；
- *   进入页面时若已登录，会从云端拉一次最新资料覆盖表单（避免多设备各改一半）。
+ * 登录逻辑统一为「账号 + 密码」：
+ *   - 与患者端（PC 主程序）使用同一张 users 表、同一套账号密码；
+ *   - 不再需要配对码：打开本页自动搜索局域网主机并静默完成免码接入（LanConnector）；
+ *   - 首次使用可切到「注册」页签，注册成功后自动登录；
+ *   - 登录成功写入 ConsultSession（含上传授权）并启动腕带数据上报。
  *
- * 姓名是唯一必填项；性别/年龄/身高/体重/惯用手可空，
- * 空值以 0 上传，后端不会替用户编默认值。
+ * 咨询页未登录时不再弹登录框，而是直接跳到本页。
  */
 public class ProfileFragment extends Fragment {
 
-    /** 拉取过的账号：同一个账号不重复拉，避免覆盖用户正在编辑的表单。 */
-    private String pulledFor = "";
-
-    /** 当前表单对应的账号（未登录时是 guest），用于判断是否需要重新装载。 */
-    private String loadedAccount = "";
-
     private ConsultSession session;
-    private ProfileStore store;
-    private UserProfile profile;
 
-    private TextView tvProfileName;
-    private TextView tvProfileAccount;
-    private TextView tvProfileState;
-    private TextView btnProfileLogin;
-    private Button btnProfileLogout;
-    private TextView tvSyncState;
-    private Button btnSaveProfile;
+    private View loginBox;
+    private View accountBox;
+    private TextView tabLogin;
+    private TextView tabRegister;
+    private EditText etUsername;
+    private EditText etPassword;
+    private EditText etPassword2;
+    private CheckBox cbConsent;
+    private Button btnSubmit;
+    private TextView tvMsg;
+    private TextView tvHostStatus;
+    private TextView tvHostRetry;
+    private TextView tvHostManual;
+    private TextView tvName;
+    private TextView tvRole;
+    private TextView tvHost;
+    private TextView tvConsent;
+    private Button btnLogout;
+    private TextView tvBandState;
+    private TextView tvBandAddr;
+    private Button btnManageBand;
 
-    private EditText etName;
-    private EditText etAge;
-    private EditText etHeight;
-    private EditText etWeight;
-    private EditText etServerUrl;
+    private boolean registerMode = false;
+    private boolean submitting = false;
+    private boolean discovering = false;
 
-    private TextView chipGenderMale;
-    private TextView chipGenderFemale;
-    private TextView chipGenderUnset;
-    private TextView chipHandLeft;
-    private TextView chipHandRight;
-    private TextView chipHandUnset;
-
-    private int gender = UserProfile.UNSET;
-    private int dominantHand = UserProfile.UNSET;
+    private BleManager.Listener bleListener;
 
     public ProfileFragment() {
         super(R.layout.fragment_profile);
@@ -77,257 +82,384 @@ public class ProfileFragment extends Fragment {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-
         session = ConsultSession.get(requireContext());
-        store = ProfileStore.get(requireContext());
 
-        tvProfileName = view.findViewById(R.id.tvProfileName);
-        tvProfileAccount = view.findViewById(R.id.tvProfileAccount);
-        tvProfileState = view.findViewById(R.id.tvProfileState);
-        btnProfileLogin = view.findViewById(R.id.btnProfileLogin);
-        btnProfileLogout = view.findViewById(R.id.btnProfileLogout);
-        tvSyncState = view.findViewById(R.id.tvSyncState);
-        btnSaveProfile = view.findViewById(R.id.btnSaveProfile);
+        loginBox = view.findViewById(R.id.profileLoginBox);
+        accountBox = view.findViewById(R.id.profileAccountBox);
+        tabLogin = view.findViewById(R.id.profileTabLogin);
+        tabRegister = view.findViewById(R.id.profileTabRegister);
+        etUsername = view.findViewById(R.id.profileUsername);
+        etPassword = view.findViewById(R.id.profilePassword);
+        etPassword2 = view.findViewById(R.id.profilePassword2);
+        cbConsent = view.findViewById(R.id.profileConsent);
+        btnSubmit = view.findViewById(R.id.profileSubmit);
+        tvMsg = view.findViewById(R.id.profileMsg);
+        tvHostStatus = view.findViewById(R.id.profileHostStatus);
+        tvHostRetry = view.findViewById(R.id.profileHostRetry);
+        tvHostManual = view.findViewById(R.id.profileHostManual);
+        tvName = view.findViewById(R.id.profileName);
+        tvRole = view.findViewById(R.id.profileRole);
+        tvHost = view.findViewById(R.id.profileHost);
+        tvConsent = view.findViewById(R.id.profileConsentInfo);
+        btnLogout = view.findViewById(R.id.profileLogout);
+        tvBandState = view.findViewById(R.id.profileBandState);
+        tvBandAddr = view.findViewById(R.id.profileBandAddr);
+        btnManageBand = view.findViewById(R.id.profileManageBand);
 
-        etName = view.findViewById(R.id.etName);
-        etAge = view.findViewById(R.id.etAge);
-        etHeight = view.findViewById(R.id.etHeight);
-        etWeight = view.findViewById(R.id.etWeight);
-        etServerUrl = view.findViewById(R.id.etServerUrl);
+        tabLogin.setOnClickListener(v -> setMode(false));
+        tabRegister.setOnClickListener(v -> setMode(true));
+        btnSubmit.setOnClickListener(v -> submit());
+        tvHostRetry.setOnClickListener(v -> discoverHost());
+        tvHostManual.setOnClickListener(v -> showManualHostDialog());
+        btnLogout.setOnClickListener(v -> doLogout());
+        btnManageBand.setOnClickListener(v -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).selectTab(R.id.nav_band);
+            }
+        });
 
-        chipGenderMale = view.findViewById(R.id.chipGenderMale);
-        chipGenderFemale = view.findViewById(R.id.chipGenderFemale);
-        chipGenderUnset = view.findViewById(R.id.chipGenderUnset);
-        chipHandLeft = view.findViewById(R.id.chipHandLeft);
-        chipHandRight = view.findViewById(R.id.chipHandRight);
-        chipHandUnset = view.findViewById(R.id.chipHandUnset);
-
-        etServerUrl.setText(BackendClient.baseUrl(requireContext()));
-
-        chipGenderMale.setOnClickListener(v -> setGender(UserProfile.MALE));
-        chipGenderFemale.setOnClickListener(v -> setGender(UserProfile.FEMALE));
-        chipGenderUnset.setOnClickListener(v -> setGender(UserProfile.UNSET));
-        chipHandLeft.setOnClickListener(v -> setHand(UserProfile.LEFT));
-        chipHandRight.setOnClickListener(v -> setHand(UserProfile.RIGHT));
-        chipHandUnset.setOnClickListener(v -> setHand(UserProfile.UNSET));
-
-        btnSaveProfile.setOnClickListener(v -> save());
-        btnProfileLogin.setOnClickListener(v ->
-                ((MainActivity) requireActivity()).openConsultTab());
-        btnProfileLogout.setOnClickListener(v -> logout());
-
-        loadLocal();
+        setMode(false);
         refreshAccountUi();
-        pullFromCloud();
+
+        bleListener = new BleManager.Listener() {
+            @Override
+            public void onStateChanged(BleManager.State state, String message) {
+                if (isAdded()) refreshDeviceUi();
+            }
+
+            @Override
+            public void onFrame(com.example.tendonai.ble.BleProtocol.ImuFrame frame) { }
+
+            @Override
+            public void onSignal(int rssiDbm, int fps) { }
+
+            @Override
+            public void onError(String message) { }
+        };
+        BleManager.get(requireContext()).addListener(bleListener);
+        refreshDeviceUi();
+
+        discoverHost();
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        if (getView() == null || session == null) return;
-        // 在咨询页登录/退出后回到这里，登录态和账号都变了
-        String account = currentAccount();
-        if (!account.equals(loadedAccount)) {
-            loadLocal();
-            pullFromCloud();
+        if (session != null) refreshAccountUi();
+        if (tvBandState != null) refreshDeviceUi();
+    }
+
+    @Override
+    public void onDestroyView() {
+        if (bleListener != null) {
+            BleManager.get(requireContext()).removeListener(bleListener);
+            bleListener = null;
         }
+        super.onDestroyView();
+    }
+
+    // ============================================================
+    // 登录 / 注册
+    // ============================================================
+
+    private void setMode(boolean register) {
+        registerMode = register;
+        if (etPassword2 != null) etPassword2.setVisibility(register ? View.VISIBLE : View.GONE);
+        if (btnSubmit != null) {
+            btnSubmit.setText(register ? R.string.profile_register_btn : R.string.profile_login_btn);
+        }
+        styleTab(tabLogin, !register);
+        styleTab(tabRegister, register);
+        if (tvMsg != null) tvMsg.setText("");
+    }
+
+    private void styleTab(TextView v, boolean on) {
+        if (v == null) return;
+        if (on) {
+            v.setBackgroundResource(R.drawable.bg_pill_primary_light);
+        } else {
+            v.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        }
+        v.setTextColor(ContextCompat.getColor(requireContext(), on ? R.color.primary : R.color.text_secondary));
+        v.setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
+    }
+
+    private void setMsg(String text) {
+        if (tvMsg != null) tvMsg.setText(text == null ? "" : text);
+    }
+
+    private void submit() {
+        if (submitting || btnSubmit == null) return;
+        final String user = etUsername.getText().toString().trim();
+        final String pwd = etPassword.getText().toString();
+        final String pwd2 = etPassword2.getText().toString();
+        if (user.isEmpty()) { setMsg(getString(R.string.profile_err_username)); return; }
+        if (pwd.isEmpty()) { setMsg(getString(R.string.profile_err_password)); return; }
+        if (registerMode && !pwd.equals(pwd2)) {
+            setMsg(getString(R.string.profile_err_password2));
+            return;
+        }
+        if (!cbConsent.isChecked()) { setMsg(getString(R.string.profile_err_consent)); return; }
+        if (BackendConfig.base(requireContext()).isEmpty()) {
+            setMsg(getString(R.string.profile_err_host));
+            if (!discovering) discoverHost();
+            return;
+        }
+
+        submitting = true;
+        btnSubmit.setEnabled(false);
+        btnSubmit.setText(registerMode ? R.string.profile_registering : R.string.profile_logging_in);
+        setMsg("");
+        final boolean isReg = registerMode;
+        final android.content.Context ctx = requireContext().getApplicationContext();
+        final String pairOffMsg = getString(R.string.profile_err_pair_off);
+
+        new Thread(() -> {
+            String err = null;
+            String role = "patient";
+            try {
+                LanClient.Resp r = isReg
+                        ? LanClient.register(ctx, user, pwd)
+                        : LanClient.login(ctx, user, pwd);
+                if (!r.ok()) {
+                    // 主机被管理员关闭了「允许自动配对」时给出可操作提示
+                    err = "pair_required".equals(r.err()) ? pairOffMsg : r.msg();
+                } else {
+                    if (r.json != null && r.json.optJSONObject("user") != null) {
+                        role = r.json.optJSONObject("user").optString("role", "patient");
+                    }
+                    // 登录成功顺手取 patient_id，写进配置供上报使用
+                    LanClient.Resp me = LanClient.me(ctx);
+                    if (me.ok()) {
+                        String pid = me.patient().optString("id", "");
+                        if (!pid.isEmpty()) BackendConfig.savePatient(ctx, pid);
+                    }
+                }
+            } catch (IOException e) {
+                err = e.getMessage() == null ? "网络不可达" : e.getMessage();
+            }
+
+            final String ferr = err;
+            final String frole = role;
+            if (!isAdded()) return;
+            requireActivity().runOnUiThread(() -> {
+                submitting = false;
+                if (btnSubmit == null) return;
+                btnSubmit.setEnabled(true);
+                btnSubmit.setText(isReg ? R.string.profile_register_btn : R.string.profile_login_btn);
+                if (ferr != null) {
+                    // 失败不改本地登录态，把原因摆出来让用户改
+                    setMsg("登录失败：" + ferr);
+                    return;
+                }
+                // 登录成功即记录授权；随后开始腕带数据上报
+                BackendConfig.saveRole(requireContext(), frole);
+                session.login(user, ConsultSession.POLICY_VERSION);
+                etPassword.setText("");
+                etPassword2.setText("");
+                setMsg("");
+                refreshAccountUi();
+                DeviceReporter.get(requireContext()).start();
+                toast(isReg ? R.string.profile_register_ok : R.string.profile_login_ok);
+            });
+        }, "wg-profile-login").start();
+    }
+
+    private void doLogout() {
+        ConsultCloudHelper.forgetUser(requireContext(), session.user());
+        DeviceReporter.get(requireContext()).stop();
+        LanClient.logout(requireContext().getApplicationContext());
+        session.logout();
+        setMsg("");
         refreshAccountUi();
-    }
-
-    // ============================================================
-    // 数据装载
-    // ============================================================
-
-    private String currentAccount() {
-        return session.isLoggedIn() ? session.user() : "guest";
-    }
-
-    private void loadLocal() {
-        loadedAccount = currentAccount();
-        profile = store.load(loadedAccount);
-        if (profile.name.isEmpty() && session.isLoggedIn()) {
-            // 刚登录时姓名可能只在会话里（后端返回），补进来但不当成用户已保存
-            profile.name = session.storedName();
-        }
-        fillForm(profile);
-    }
-
-    private void fillForm(UserProfile p) {
-        gender = p.gender;
-        dominantHand = p.dominantHand;
-        etName.setText(p.name);
-        etAge.setText(p.age > 0 ? String.valueOf(p.age) : "");
-        etHeight.setText(p.heightCm > 0 ? String.valueOf(p.heightCm) : "");
-        etWeight.setText(p.weightKg > 0 ? String.valueOf(p.weightKg) : "");
-        applyChipStyle(chipGenderMale, gender == UserProfile.MALE);
-        applyChipStyle(chipGenderFemale, gender == UserProfile.FEMALE);
-        applyChipStyle(chipGenderUnset, gender == UserProfile.UNSET);
-        applyChipStyle(chipHandLeft, dominantHand == UserProfile.LEFT);
-        applyChipStyle(chipHandRight, dominantHand == UserProfile.RIGHT);
-        applyChipStyle(chipHandUnset, dominantHand == UserProfile.UNSET);
-        updateNameHeader();
+        toast(R.string.profile_logout_ok);
     }
 
     private void refreshAccountUi() {
-        boolean logged = session.isLoggedIn();
-        btnProfileLogin.setVisibility(logged ? View.GONE : View.VISIBLE);
-        btnProfileLogout.setVisibility(logged ? View.VISIBLE : View.GONE);
-        tvProfileAccount.setText(logged ? session.user() : getString(R.string.profile_account_guest));
-        tvProfileState.setText(logged
-                ? (session.hasToken() ? R.string.profile_state_logged : R.string.profile_state_offline)
-                : R.string.profile_state_guest);
-        updateNameHeader();
+        if (loginBox == null) return;
+        boolean loggedIn = session.isLoggedIn();
+        loginBox.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
+        accountBox.setVisibility(loggedIn ? View.VISIBLE : View.GONE);
+        if (loggedIn) {
+            tvName.setText(getString(R.string.profile_account_name_fmt, session.user()));
+            tvRole.setText(roleLabel(BackendConfig.role(requireContext())));
+            String base = BackendConfig.base(requireContext());
+            tvHost.setText(getString(R.string.profile_account_host_fmt, base.isEmpty() ? "—" : base));
+            tvConsent.setText(getString(R.string.profile_account_consent_fmt, timeText(session.consentAt())));
+        } else {
+            refreshHostStatus();
+        }
     }
 
-    private void updateNameHeader() {
-        String name = profile == null || profile.name == null ? "" : profile.name.trim();
-        tvProfileName.setText(name.isEmpty() ? getString(R.string.profile_name_unset) : name);
+    private int roleLabel(String role) {
+        if ("admin".equals(role)) return R.string.profile_role_admin;
+        if ("doctor".equals(role)) return R.string.profile_role_doctor;
+        return R.string.profile_role_patient;
     }
 
-    /** 已登录且有 token 时拉一次云端资料；失败静默，继续用本机缓存。 */
-    private void pullFromCloud() {
-        if (!session.isLoggedIn() || !session.hasToken()) return;
-        String account = session.user();
-        if (account.equals(pulledFor)) return;
-        pulledFor = account;
-
-        BackendClient.fetchProfileAsync(requireContext(), session.token(), p -> {
-            if (!isAdded() || p == null || !session.isLoggedIn()
-                    || !account.equals(session.user())) {
-                return;
-            }
-            // 云端是本机缓存的权威来源：覆盖表单与本机副本
-            p.account = account;
-            profile = p;
-            store.save(account, p);
-            if (!p.name.isEmpty()) session.setName(p.name);
-            fillForm(p);
-            tvSyncState.setText(R.string.profile_pull_ok);
-        });
+    private static String timeText(long millis) {
+        if (millis <= 0L) return "--";
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(new Date(millis));
     }
 
     // ============================================================
-    // 保存 / 退出
+    // 主机自动发现（无配对码；主机端默认允许自动接入）
     // ============================================================
 
-    private void save() {
-        String name = etName.getText().toString().trim();
-        if (name.isEmpty()) {
-            tvSyncState.setText(R.string.profile_err_name);
-            return;
-        }
-        if (name.length() > 24) {
-            tvSyncState.setText(R.string.profile_err_name_long);
-            return;
-        }
-        Integer age = intField(etAge, 1, 120);
-        if (age == null) {
-            tvSyncState.setText(R.string.profile_err_age);
-            return;
-        }
-        Integer height = intField(etHeight, 50, 250);
-        if (height == null) {
-            tvSyncState.setText(R.string.profile_err_height);
-            return;
-        }
-        Integer weight = intField(etWeight, 20, 300);
-        if (weight == null) {
-            tvSyncState.setText(R.string.profile_err_weight);
-            return;
-        }
-
-        // 地址和资料一起保存：改完地址点保存即可让后续请求生效
-        BackendClient.setBaseUrl(requireContext(), etServerUrl.getText().toString());
-
-        profile = new UserProfile();
-        profile.account = currentAccount();
-        profile.name = name;
-        profile.gender = gender;
-        profile.age = age;
-        profile.heightCm = height;
-        profile.weightKg = weight;
-        profile.dominantHand = dominantHand;
-        store.save(profile.account, profile);
-        updateNameHeader();
-
-        if (!session.isLoggedIn()) {
-            tvSyncState.setText(R.string.profile_sync_need_login);
-            return;
-        }
-        if (!session.hasToken()) {
-            tvSyncState.setText(R.string.profile_sync_offline);
-            return;
-        }
-
-        btnSaveProfile.setEnabled(false);
-        btnSaveProfile.setText(R.string.profile_saving);
-        tvSyncState.setText(R.string.profile_sync_ing);
-        BackendClient.saveProfileAsync(requireContext(), session.token(), profile, r -> {
+    private void discoverHost() {
+        if (discovering || tvHostStatus == null) return;
+        discovering = true;
+        tvHostStatus.setText(R.string.profile_host_searching);
+        tvHostRetry.setEnabled(false);
+        final android.content.Context ctx = requireContext().getApplicationContext();
+        new Thread(() -> {
+            final LanConnector.Result r = LanConnector.autoPair(ctx, 3500L);
             if (!isAdded()) return;
-            btnSaveProfile.setEnabled(true);
-            btnSaveProfile.setText(R.string.profile_save);
-            if (r.ok) {
-                session.setName(profile.name);
-                tvSyncState.setText(getString(R.string.profile_sync_ok, timeText()));
-                refreshAccountUi();
-            } else {
-                tvSyncState.setText(getString(R.string.profile_sync_fail, r.error));
-            }
-        });
+            requireActivity().runOnUiThread(() -> {
+                discovering = false;
+                if (tvHostStatus == null) return;
+                tvHostRetry.setEnabled(true);
+                if (r.ok) {
+                    String base = BackendConfig.base(requireContext());
+                    tvHostStatus.setText(getString(R.string.profile_host_ready_fmt,
+                            base.isEmpty() ? r.base : base));
+                    if (!session.isLoggedIn()) refreshAccountUi();
+                } else {
+                    tvHostStatus.setText(r.message);
+                }
+            });
+        }, "wg-profile-discover").start();
     }
 
-    private void logout() {
-        ConsultCloud.resetAgentMemory(requireContext(), session.user());
-        session.logout();
-        pulledFor = "";
-        loadLocal();
-        refreshAccountUi();
-        tvSyncState.setText("");
-        Toast.makeText(requireContext(), R.string.profile_logout_ok, Toast.LENGTH_SHORT).show();
-    }
-
-    // ============================================================
-    // 小工具
-    // ============================================================
-
-    private void setGender(int value) {
-        gender = value;
-        applyChipStyle(chipGenderMale, value == UserProfile.MALE);
-        applyChipStyle(chipGenderFemale, value == UserProfile.FEMALE);
-        applyChipStyle(chipGenderUnset, value == UserProfile.UNSET);
-    }
-
-    private void setHand(int value) {
-        dominantHand = value;
-        applyChipStyle(chipHandLeft, value == UserProfile.LEFT);
-        applyChipStyle(chipHandRight, value == UserProfile.RIGHT);
-        applyChipStyle(chipHandUnset, value == UserProfile.UNSET);
-    }
-
-    private void applyChipStyle(TextView chip, boolean selected) {
-        chip.setBackgroundResource(selected
-                ? R.drawable.bg_chip_selected
-                : R.drawable.bg_pill_outline);
-        chip.setTextColor(ContextCompat.getColor(requireContext(),
-                selected ? R.color.primary : R.color.text_secondary));
-        chip.setTypeface(null, selected
-                ? android.graphics.Typeface.BOLD
-                : android.graphics.Typeface.NORMAL);
-    }
-
-    /** 留空返回 0（未填写）；超出范围或非数字返回 null。 */
-    private static Integer intField(EditText et, int min, int max) {
-        String raw = et.getText().toString().trim();
-        if (raw.isEmpty()) return 0;
-        try {
-            int v = Integer.parseInt(raw);
-            return v >= min && v <= max ? v : null;
-        } catch (NumberFormatException e) {
-            return null;
+    private void refreshHostStatus() {
+        if (tvHostStatus == null) return;
+        String base = BackendConfig.base(requireContext());
+        if (!base.isEmpty()) {
+            tvHostStatus.setText(getString(R.string.profile_host_ready_fmt, base));
         }
     }
 
-    private static String timeText() {
-        return new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date());
+    /** 极端网络（Wi-Fi 开了 AP 隔离）收不到广播时，手动填主机地址兜底；仍然不需要配对码。 */
+    private void showManualHostDialog() {
+        final EditText input = new EditText(requireContext());
+        input.setHint(R.string.profile_host_manual_hint);
+        input.setText(BackendConfig.base(requireContext()));
+        input.setSelection(input.getText().length());
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        int pad = getResources().getDimensionPixelSize(R.dimen.space_20);
+        input.setPadding(pad, pad, pad, pad);
+
+        final AlertDialog dialog = new AlertDialog.Builder(requireContext())
+                .setTitle(R.string.profile_host_manual)
+                .setView(input)
+                .setNegativeButton(R.string.consult_cancel, null)
+                .setPositiveButton(R.string.profile_save, null)
+                .create();
+
+        dialog.setOnShowListener(d -> {
+            Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            positive.setOnClickListener(v -> {
+                final String base = normalizeBase(input.getText().toString().trim());
+                if (base.isEmpty()) {
+                    toast(R.string.profile_host_manual_bad);
+                    return;
+                }
+                positive.setEnabled(false);
+                final android.content.Context ctx = requireContext().getApplicationContext();
+                new Thread(() -> {
+                    String err = null;
+                    try {
+                        LanClient.Resp info = LanClient.lanInfo(base);
+                        if (info.json == null || !info.ok()) {
+                            err = "该地址不是可用的 WristGuard 主机";
+                        } else {
+                            boolean pairRequired = info.json.optBoolean("pair_required", true);
+                            boolean auto = info.json.optBoolean("auto_pair", false);
+                            if (pairRequired && !auto) {
+                                err = "该主机未开启「允许自动配对」，请在管理端面板开启后再试";
+                            }
+                        }
+                    } catch (IOException e) {
+                        err = e.getMessage() == null ? "网络不可达" : e.getMessage();
+                    }
+                    final String ferr = err;
+                    if (!isAdded()) return;
+                    requireActivity().runOnUiThread(() -> {
+                        Button b = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                        if (b != null) b.setEnabled(true);
+                        if (ferr != null) {
+                            tvHostStatus.setText(ferr);
+                            return;
+                        }
+                        BackendConfig.saveServer(ctx, base, "");
+                        BackendConfig.markAutoPaired(ctx);
+                        tvHostStatus.setText(getString(R.string.profile_host_ready_fmt, base));
+                        dialog.dismiss();
+                    });
+                }, "wg-host-manual").start();
+            });
+        });
+        dialog.show();
+    }
+
+    /** 只填 IP 自动补 http:// 与默认端口 8770（管理端/主机端口）。 */
+    private static String normalizeBase(String s) {
+        if (s == null) return "";
+        String v = s.trim();
+        if (v.isEmpty()) return "";
+        if (!v.startsWith("http://") && !v.startsWith("https://")) v = "http://" + v;
+        String scheme = v.startsWith("https://") ? "https://" : "http://";
+        String host = v.replaceFirst("^https?://", "").replaceAll("/+$", "");
+        if (host.isEmpty()) return "";
+        boolean hasPort = host.matches(".*:\\d+$");
+        return scheme + host + (hasPort ? "" : ":8770");
+    }
+
+    // ============================================================
+    // 个人设备
+    // ============================================================
+
+    private void refreshDeviceUi() {
+        if (tvBandState == null) return;
+        BleManager ble = BleManager.get(requireContext());
+        BleManager.State st = ble.getState();
+        String addr = ble.getConnectedAddress();
+        if (addr == null || addr.isEmpty()) addr = ble.getSavedAddress();
+        boolean bound = addr != null && !addr.isEmpty();
+
+        tvBandAddr.setText(bound
+                ? getString(R.string.profile_device_addr_fmt, addr)
+                : getString(R.string.profile_device_addr_none));
+
+        int label;
+        if (st == BleManager.State.READY) {
+            label = R.string.profile_band_connected;
+        } else if (st == BleManager.State.CONNECTING || st == BleManager.State.CONNECTED) {
+            label = R.string.profile_band_connecting;
+        } else if (st == BleManager.State.SCANNING) {
+            label = R.string.profile_band_scanning;
+        } else if (bound) {
+            label = R.string.profile_band_bound;
+        } else {
+            label = R.string.profile_band_disconnected;
+        }
+        tvBandState.setText(label);
+        tvBandState.setTextColor(ContextCompat.getColor(requireContext(),
+                st == BleManager.State.READY ? R.color.primary : R.color.text_secondary));
+    }
+
+    private void toast(int res) {
+        Toast.makeText(requireContext(), res, Toast.LENGTH_SHORT).show();
+    }
+
+    /** 退出登录时清掉该账号在本机 AI 引擎里的多轮记忆（复用原咨询页逻辑）。 */
+    private static final class ConsultCloudHelper {
+        static void forgetUser(android.content.Context ctx, String user) {
+            try {
+                com.example.tendonai.data.ConsultCloud.resetAgentMemory(ctx, user);
+            } catch (Throwable ignored) {
+                // 本地 Agent 未就绪时清记忆失败不影响退出
+            }
+        }
     }
 }

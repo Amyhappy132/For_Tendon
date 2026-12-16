@@ -22,6 +22,9 @@
 
     <!-- 登录 / 用户资料同步走 Java 后端 HTTP 接口 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 自动发现局域网主机：UDP 8767 监听主机广播 -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- 声明使用 BLE 硬件（required=false 便于在无 BLE 设备上仍能安装） -->
     <uses-feature

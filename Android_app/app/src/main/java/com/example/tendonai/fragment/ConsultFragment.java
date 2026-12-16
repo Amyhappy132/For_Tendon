@@ -145,7 +145,7 @@ public class ConsultFragment extends Fragment {
         recyclerChat.setAdapter(adapter);
         recyclerChat.scrollToPosition(messages.size() - 1);
 
-        view.findViewById(R.id.btnLogin).setOnClickListener(v -> showLoginDialog());
+        view.findViewById(R.id.btnLogin).setOnClickListener(v -> goToProfile());
         view.findViewById(R.id.btnLogout).setOnClickListener(v -> {
             ConsultCloud.resetAgentMemory(requireContext(), session.user());
             // 先停局域网上报并撤销主机会话，再清本地登录态
@@ -211,170 +211,15 @@ public class ConsultFragment extends Fragment {
     // 登录 / 授权
     // ============================================================
 
-    private void showLoginDialog() {
-        View body = LayoutInflater.from(requireContext())
-                .inflate(R.layout.dialog_login, null);
-        EditText account = body.findViewById(R.id.etAccount);
-        EditText password = body.findViewById(R.id.etPassword);
-        CheckBox agree = body.findViewById(R.id.cbConsent);
-
-        // 服务器地址：模拟器 10.0.2.2，真机填电脑局域网 IP
-        TextView serverRow = body.findViewById(R.id.tvServer);
-        serverRow.setText(getString(R.string.consult_server_fmt,
-                BackendClient.baseUrl(requireContext())));
-        serverRow.setOnClickListener(v -> showServerDialog(() ->
-                serverRow.setText(getString(R.string.consult_server_fmt,
-                        BackendClient.baseUrl(requireContext())))));
-
-        // 局域网主机（与 PC 端三端共用同一个 wristguard.db）：可选，勾选才接入
-        CheckBox lanBox = body.findViewById(R.id.cbLan);
-        EditText lanHost = body.findViewById(R.id.etLanHost);
-        EditText lanPair = body.findViewById(R.id.etLanPair);
-        lanHost.setText(BackendConfig.base(requireContext()));
-        lanPair.setText(BackendConfig.pair(requireContext()));
-        lanBox.setChecked(BackendConfig.configured(requireContext()));
-        lanBox.setOnCheckedChangeListener((b, checked) -> {
-            int vis = checked ? View.VISIBLE : View.GONE;
-            lanHost.setVisibility(vis);
-            lanPair.setVisibility(vis);
-        });
-        int lanVis = lanBox.isChecked() ? View.VISIBLE : View.GONE;
-        lanHost.setVisibility(lanVis);
-        lanPair.setVisibility(lanVis);
-
-        AlertDialog dialog = new AlertDialog.Builder(requireContext())
-                .setTitle(R.string.consult_login_title)
-                .setView(body)
-                .setNegativeButton(R.string.consult_cancel, null)
-                .setPositiveButton(R.string.consult_login_agree, null)
-                .create();
-
-        // 校验失败时不能让对话框自动消失，所以在 onShow 里自己接管 positive 按钮
-        dialog.setOnShowListener(d -> {
-            Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            Button negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
-            // 弹窗按钮默认取 colorPrimary；浅/暗主题都强制成「实底 + 反色文字」，
-            // 避免夜间模式下深绿文字压在深灰弹窗上看不清。
-            positive.setBackgroundResource(R.drawable.bg_button_primary);
-            positive.setTextColor(ContextCompat.getColor(requireContext(), R.color.on_primary));
-            int pad = getResources().getDimensionPixelSize(R.dimen.space_10);
-            positive.setPadding(pad, 0, pad, 0);
-            negative.setTextColor(ContextCompat.getColor(requireContext(), R.color.primary));
-            positive.setOnClickListener(v -> {
-                String a = account.getText().toString().trim();
-                String p = password.getText().toString();
-                if (a.isEmpty()) {
-                    toast(R.string.consult_err_account);
-                    return;
-                }
-                if (p.isEmpty()) {
-                    toast(R.string.consult_err_password);
-                    return;
-                }
-                if (!agree.isChecked()) {
-                    toast(R.string.consult_err_consent);
-                    return;
-                }
-                // 先调后端：勾选同意 + 账号校验通过后，后端才写 consent_record 并签发 token
-                positive.setEnabled(false);
-                positive.setText(R.string.consult_logging_in);
-                BackendClient.loginAsync(requireContext(), a, p, r -> {
-                    // 先落登录态：即使请求返回时页面已被销毁，授权事实也不能丢
-                    if (r.ok) {
-                        session.login(a, ConsultSession.POLICY_VERSION, r.token, r.name);
-                        connectLanIfNeeded(lanBox, lanHost, lanPair, a, p);
-                    } else if (r.offline) {
-                        // 后端不可达才降级：本地仍可咨询，但资料与消息都不上云
-                        session.login(a, ConsultSession.POLICY_VERSION, "", "");
-                        connectLanIfNeeded(lanBox, lanHost, lanPair, a, p);
-                    }
-                    if (!isAdded()) return;
-                    positive.setEnabled(true);
-                    positive.setText(R.string.consult_login_agree);
-                    if (r.ok) {
-                        dialog.dismiss();
-                        refreshLoginUi();
-                        append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_login_ok));
-                        resumePolling();
-                    } else if (r.offline) {
-                        dialog.dismiss();
-                        refreshLoginUi();
-                        append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_login_offline));
-                    } else {
-                        // 账号/密码/授权被后端拒绝时不能降级，否则等于绕过校验
-                        toastText(r.error.isEmpty()
-                                ? getString(R.string.consult_login_fail) : r.error);
-                    }
-                });
-            });
-        });
-        dialog.show();
-    }
-
     /**
-     * 可选：把账号与腕带检测数据同步到局域网 PC 主机（管理端），与医生端/管理端共用一份库。
-     *
-     * 单独一条链路，不复用 ConsultSession.token()——那是云端后端的 Bearer token，
-     * 两者协议不同（局域网主机走 Cookie wg_session + X-Pair-Code），混用会互相 401。
-     * 失败不影响本机咨询，只提示一句。
+     * 未登录时不再弹登录框：直接跳到「我的」页的登录 / 注册入口，
+     * 与患者端统一为「账号 + 密码」登录，不再走配对码流程。
      */
-    private void connectLanIfNeeded(CheckBox box, EditText hostInput, EditText pairInput,
-                                    String account, String password) {
-        if (box == null || !box.isChecked()) return;
-
-        final String base = normalizeLanBase(hostInput.getText().toString());
-        final String pair = pairInput.getText().toString().trim();
-        if (base.isEmpty()) {
-            append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_lan_need_host));
-            return;
+    private void goToProfile() {
+        if (!isAdded()) return;
+        if (getActivity() instanceof com.example.tendonai.MainActivity) {
+            ((com.example.tendonai.MainActivity) getActivity()).selectTab(R.id.nav_profile);
         }
-
-        BackendConfig.saveServer(requireContext(), base, pair);
-        final android.content.Context ctx = requireContext().getApplicationContext();
-
-        new Thread(() -> {
-            String err = null;
-            try {
-                LanClient.Resp r = LanClient.loginOrRegister(ctx, account, password);
-                if (!r.ok()) {
-                    err = r.msg();
-                } else {
-                    LanClient.Resp me = LanClient.me(ctx);
-                    if (me.ok()) {
-                        String pid = me.patient().optString("id", "");
-                        if (!pid.isEmpty()) BackendConfig.savePatient(ctx, pid);
-                    }
-                }
-            } catch (IOException e) {
-                err = e.getMessage() == null ? "网络不可达" : e.getMessage();
-            }
-
-            final String ferr = err;
-            if (!isAdded()) return;
-            requireActivity().runOnUiThread(() -> {
-                if (ferr == null) {
-                    append(ConsultMessage.SENDER_SYSTEM,
-                            getString(R.string.consult_lan_ok_fmt, BackendConfig.base(requireContext())));
-                    // 账号就绪后开始 1Hz 上报腕带数据
-                    DeviceReporter.get(requireContext()).start();
-                } else {
-                    append(ConsultMessage.SENDER_SYSTEM,
-                            getString(R.string.consult_lan_fail_fmt, ferr));
-                }
-            });
-        }, "wg-lan-login").start();
-    }
-
-    /** 只填 IP 时自动补 http:// 与默认端口 8770（管理端主机端口）。 */
-    private static String normalizeLanBase(String s) {
-        if (s == null) return "";
-        String v = s.trim();
-        if (v.isEmpty()) return "";
-        String scheme = v.startsWith("https://") ? "https://" : "http://";
-        String host = v.replaceFirst("^https?://", "").replaceAll("/+$", "");
-        if (host.isEmpty()) return "";
-        boolean hasPort = host.matches(".*:\\d+$");
-        return scheme + host + (hasPort ? "" : ":8770");
     }
 
     private void refreshLoginUi() {
@@ -434,7 +279,7 @@ public class ConsultFragment extends Fragment {
     private void pickDoctor() {
         if (!session.isLoggedIn() || !session.hasToken()) {
             toast(R.string.consult_need_token);
-            showLoginDialog();
+            goToProfile();
             return;
         }
         ConsultApi.doctors(requireContext(), session.token(), list -> {
@@ -562,7 +407,8 @@ public class ConsultFragment extends Fragment {
             return;
         }
         if (!session.isLoggedIn()) {
-            showLoginDialog();
+            toast(R.string.consult_login_need_profile);
+            goToProfile();
             return;
         }
 
@@ -577,7 +423,7 @@ public class ConsultFragment extends Fragment {
         // 人工：必须登录云端 + 选好医生，消息才会进医生的收件箱
         if (!session.hasToken()) {
             append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_need_token));
-            showLoginDialog();
+            goToProfile();
             return;
         }
         if (session.threadId() <= 0) {

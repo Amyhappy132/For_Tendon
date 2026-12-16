@@ -94,6 +94,16 @@ public final class LanClient {
         return reg;
     }
 
+    /** 仅登录（账号不存在不会自动注册）——「我的」页登录按钮使用。 */
+    public static Resp login(Context c, String user, String pass) throws IOException {
+        return request(c, "POST", "/api/auth/login", body(user, pass));
+    }
+
+    /** 仅注册（服务端注册接口会同时下发会话 Cookie，等同登录成功）。 */
+    public static Resp register(Context c, String user, String pass) throws IOException {
+        return request(c, "POST", "/api/auth/register", body(user, pass));
+    }
+
     /** 校验当前令牌是否仍然有效，并返回患者档案（含 patient_id）。 */
     public static Resp me(Context c) throws IOException {
         return request(c, "GET", "/api/patients/me", null);
@@ -172,6 +182,27 @@ public final class LanClient {
         return request(c, "POST", "/api/ai/chat", b);
     }
 
+    // ---------------------------------------------------------------- 局域网发现 / 自动配对
+
+    /** 探测任意主机地址的 /api/lan/info（未保存配置也可用）。 */
+    public static Resp lanInfo(String base) throws IOException {
+        return requestRaw(null, base, "GET", "/api/lan/info", null, "", "", false, 3000, 4000);
+    }
+
+    /** 请求主机免码自动配对（主机端默认允许；管理端可关闭）。 */
+    public static Resp lanPairAuto(String base) throws IOException {
+        JSONObject b = new JSONObject();
+        try { b.put("auto", true); } catch (JSONException ignored) { }
+        return requestRaw(null, base, "POST", "/api/lan/pair", b, "", "", false, 4000, 6000);
+    }
+
+    /** 用指定配对码向主机配对（兼容历史数据，新流程不再要求用户输入）。 */
+    public static Resp lanPairCode(String base, String code) throws IOException {
+        JSONObject b = new JSONObject();
+        try { b.put("code", code == null ? "" : code); } catch (JSONException ignored) { }
+        return requestRaw(null, base, "POST", "/api/lan/pair", b, "", "", false, 4000, 6000);
+    }
+
     // ---------------------------------------------------------------- 底层
 
     private static JSONObject body(String user, String pass) throws IOException {
@@ -185,22 +216,30 @@ public final class LanClient {
     private static Resp request(Context c, String method, String path, JSONObject body) throws IOException {
         String base = BackendConfig.base(c);
         if (base.isEmpty()) throw new IOException("未配置主机地址");
+        return requestRaw(c, base, method, path, body,
+                BackendConfig.pair(c), BackendConfig.token(c),
+                BackendConfig.autoPaired(c), 8000, 12000);
+    }
+
+    /** 统一的 HTTP 执行：base 可临时指定，pair/token/auto 由调用方给出。 */
+    private static Resp requestRaw(Context c, String base, String method, String path, JSONObject body,
+                                   String pair, String token, boolean autoPair,
+                                   int connectMs, int readMs) throws IOException {
         String url = base.replaceAll("/+$", "") + path;
 
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setRequestMethod(method);
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(12000);
+            conn.setConnectTimeout(connectMs);
+            conn.setReadTimeout(readMs);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "application/json");
 
-            String pair = BackendConfig.pair(c);
-            if (!pair.isEmpty()) conn.setRequestProperty("X-Pair-Code", pair);
+            if (pair != null && !pair.isEmpty()) conn.setRequestProperty("X-Pair-Code", pair);
+            if (autoPair) conn.setRequestProperty("X-Auto-Pair", "1");
 
-            String token = BackendConfig.token(c);
-            if (!token.isEmpty()) conn.setRequestProperty("Cookie", "wg_session=" + token);
+            if (token != null && !token.isEmpty()) conn.setRequestProperty("Cookie", "wg_session=" + token);
 
             if (body != null) {
                 conn.setDoOutput(true);
@@ -222,7 +261,7 @@ public final class LanClient {
             }
 
             // 登录/注册成功时服务端下发 wg_session，这里直接落库，调用方无需再关心令牌
-            captureSessionCookie(c, conn.getHeaderField("Set-Cookie"));
+            if (c != null) captureSessionCookie(c, conn.getHeaderField("Set-Cookie"));
 
             return new Resp(code, json);
         } finally {

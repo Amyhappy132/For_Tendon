@@ -113,6 +113,13 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** 供其他页面跳转到指定 Tab（咨询页去登录 → 我的；我的 → 手环连接等）。 */
+    public void selectTab(int itemId) {
+        if (bottomNav != null) {
+            bottomNav.setSelectedItemId(itemId);
+        }
+    }
+
     /** 根据底部导航 id 切换 Fragment。 */
     private boolean selectFragment(int itemId) {
         if (isFinishing() || isDestroyed()) return false;
