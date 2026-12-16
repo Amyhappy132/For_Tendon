@@ -15,6 +15,20 @@
 
 > `Android_app/esp32/` 是合并前的旧版固件（多文件拆分），已标 `ARCHIVED.md`，只作对照，固件一律改 `hardware/`。
 
+### `pc/` 目录的 subtree 约定
+
+`pc/` 通过 **git subtree** 接入，来源是本仓库的 `subtree/pc` 分支（该分支根目录即 `pc/` 的内容）。
+在分支上直接改 `pc/` 的普通提交照常可用；需要与来源分支显式同步时：
+
+```bash
+# 拉取 subtree/pc 的更新到 pc/
+git subtree pull --prefix=pc https://github.com/Amyhappy132/For_Tendon.git subtree/pc --squash
+
+# 把当前分支里 pc/ 的改动回推（推送）到 subtree/pc
+git subtree push --prefix=pc https://github.com/Amyhappy132/For_Tendon.git subtree/pc
+```
+
+
 ## 开发约定
 
 1. **只在这里改代码。** `D:\Codes\TendonAI`、`D:\Codes\TendonAI-Backend` 是合并前的历史仓库，
