@@ -147,13 +147,22 @@ public class ConsultFragment extends Fragment {
 
         view.findViewById(R.id.btnLogin).setOnClickListener(v -> showLoginDialog());
         view.findViewById(R.id.btnLogout).setOnClickListener(v -> {
-            ConsultCloud.resetAgentMemory(requireContext(), session.user());
+            final android.content.Context appCtx = requireContext().getApplicationContext();
+            ConsultCloud.resetAgentMemory(appCtx, session.user());
             // 先停局域网上报并撤销主机会话，再清本地登录态
-            DeviceReporter.get(requireContext()).stop();
-            LanClient.logout(requireContext().getApplicationContext());
-            session.logout();
-            refreshLoginUi();
-            toast(R.string.consult_logout_ok);
+            DeviceReporter.get(appCtx).stop();
+            // LanClient.logout 会发网络请求，不能在主线程调（NetworkOnMainThreadException 会直接崩）
+            new Thread(() -> {
+                try {
+                    LanClient.logout(appCtx);
+                } finally {
+                    if (isAdded()) requireActivity().runOnUiThread(() -> {
+                        session.logout();
+                        refreshLoginUi();
+                        toast(R.string.consult_logout_ok);
+                    });
+                }
+            }, "wg-logout").start();
         });
         tabAi.setOnClickListener(v -> switchMode(MODE_AI));
         tabHuman.setOnClickListener(v -> switchMode(MODE_HUMAN));
