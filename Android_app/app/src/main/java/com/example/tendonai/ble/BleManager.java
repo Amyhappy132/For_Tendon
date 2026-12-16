@@ -1268,6 +1268,31 @@ public final class BleManager {
         return state == State.READY && lastFrameAgeMs() < 2000L;
     }
 
+    /**
+     * 一句话可读的链路诊断，供「手环连接 → 蓝牙诊断」弹窗展示。
+     *
+     * <p>判定顺序与真实链路一致：扫描 → 连接 → 服务发现 → CCCD 订阅 → 通知块 → 整帧。
+     * 用户把这段文本发过来，就能直接定位卡在哪一环，不用反复猜。
+     */
+    public String getDiagnostics() {
+        long age = lastFrameAgeMs();
+        String ageText = age == Long.MAX_VALUE ? "从未收到"
+                : (age + " ms 前");
+        return "协议自检：" + (BleProtocol.selfTest() ? "通过" : "失败（APK 与固件版本不一致）") + "\n"
+                + "状态：" + state + "\n"
+                + "设备：" + (connectedAddress == null ? "未连接" : connectedAddress) + "\n"
+                + "权限：" + (hasAllPermissions() ? "齐全" : "缺失") + "\n"
+                + "蓝牙：" + (isBluetoothEnabled() ? "已开" : "未开") + "\n"
+                + "CCCD 订阅：" + (notifyConfirmed ? "已确认" : "未确认") + "\n"
+                + "通知块：" + recvChunks + " 个\n"
+                + "有效帧：" + (lastFrame == null ? 0 : lastFrame.frameCounter) + "（编号）\n"
+                + "最近一帧：" + ageText + "\n"
+                + "当前帧率：" + currentFps + " Hz\n"
+                + "重组缓存：" + assembler.buffered() + " 字节\n"
+                + "自救次数：" + stallRecoveries + "\n"
+                + "实时流：" + (isStreaming() ? "是" : "否");
+    }
+
     public String getSavedAddress() {
         return prefs.getString(PREF_LAST_ADDRESS, null);
     }

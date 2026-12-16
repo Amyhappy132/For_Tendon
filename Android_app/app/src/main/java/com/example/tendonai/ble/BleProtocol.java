@@ -268,6 +268,53 @@ public final class BleProtocol {
                 && Float.isFinite(q[2]) && Float.isFinite(q[3]);
     }
 
+    /**
+     * 本地协议自检：按固件 sendFrame() 的布局造一帧，再走一遍完整解析链。
+     *
+     * <p>用于区分「App 协议层坏了」和「硬件没发包」。自检不过说明编译进 APK 的协议
+     * 与固件版本不一致；自检过但设备仍无数据，问题就在订阅/广播/传感器侧。
+     */
+    public static boolean selfTest() {
+        byte[] f = new byte[FRAME_LEN];
+        f[0] = FRAME_HEADER;
+        float[] q = { 0f, 0f, 0f, 1f };
+        int off = 1;
+        for (int i = 0; i < 3; i++) {
+            for (float v : q) {
+                int bits = Float.floatToIntBits(v);
+                f[off] = (byte) bits;
+                f[off + 1] = (byte) (bits >> 8);
+                f[off + 2] = (byte) (bits >> 16);
+                f[off + 3] = (byte) (bits >> 24);
+                off += 4;
+            }
+        }
+        int degBits = Float.floatToIntBits(23.5f);
+        f[49] = (byte) degBits; f[50] = (byte) (degBits >> 8);
+        f[51] = (byte) (degBits >> 16); f[52] = (byte) (degBits >> 24);
+        f[53] = 7; f[54] = 0;
+        int rollBits = Float.floatToIntBits(3.25f);
+        f[55] = (byte) rollBits; f[56] = (byte) (rollBits >> 8);
+        f[57] = (byte) (rollBits >> 16); f[58] = (byte) (rollBits >> 24);
+        int pitchBits = Float.floatToIntBits(-1.5f);
+        f[59] = (byte) pitchBits; f[60] = (byte) (pitchBits >> 8);
+        f[61] = (byte) (pitchBits >> 16); f[62] = (byte) (pitchBits >> 24);
+        int crc = 0;
+        for (int i = CRC_FROM; i <= CRC_TO; i++) crc = (crc + (f[i] & 0xFF)) & 0xFF;
+        f[OFFSET_CRC_V2] = (byte) crc;
+
+        ImuFrame frame = parse(f);
+        if (frame == null || frame.frameCounter != 7 || Math.abs(frame.jointDeg - 23.5f) > 0.01f) {
+            return false;
+        }
+        FrameAssembler asm = new FrameAssembler();
+        for (int i = 0; i < FRAME_LEN; i += 20) {
+            asm.feed(java.util.Arrays.copyOfRange(f, i, Math.min(i + 20, FRAME_LEN)));
+        }
+        ImuFrame joined = asm.next();
+        return joined != null && joined.frameCounter == 7;
+    }
+
     // ============================================================
     // 分包重组
     // ============================================================

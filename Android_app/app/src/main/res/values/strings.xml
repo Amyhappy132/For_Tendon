@@ -206,6 +206,9 @@
     <string name="band_status_unpaired">未配对</string>
     <string name="band_start">开始今日监测</string>
     <string name="band_guide">查看佩戴指引</string>
+    <string name="band_diag">蓝牙链路诊断</string>
+    <string name="band_diag_title">蓝牙链路诊断</string>
+    <string name="band_diag_hint">状态 → 订阅 → 通知块 → 有效帧，卡在哪一环一眼可见</string>
 
     <!-- Status bar placeholder (design only) -->
     <string name="status_time">9:41</string>

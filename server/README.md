@@ -13,6 +13,8 @@ build.sh / run.sh           编译 / 启动脚本
 lib/mysql-connector-j-*.jar MySQL 8 驱动
 sql/tendonai_schema.sql     从 TendonAI 项目复制的腕部逐帧/风险表结构
 sql/backend_auth.sql        后端扩展表：admin_user / app_credential / login_audit / user_profile
+sql/consult.sql             医患咨询三张表（启动自动建表）
+sql/lan_sync.sql            手机局域网同步：device_session / device_record / device_alert
 src/main/java/...           服务端源码
 web/login.html              登录页（医生 / 运营人员入口，不面向患者）
 web/doctor.html             医生工作台（需 DOCTOR/ADMIN）
@@ -54,7 +56,7 @@ bash build.sh
 bash run.sh config.properties
 ```
 
-`db.autoInit=true` 时启动会依次执行 `sql/tendonai_schema.sql`、`sql/backend_auth.sql` 和 `sql/consult.sql`（都是 `IF NOT EXISTS`，可重复执行）。首次启动若 `admin_user` 为空，会创建配置里的默认管理员，并补齐三个演示医生：
+`db.autoInit=true` 时启动会依次执行 `sql/tendonai_schema.sql`、`sql/backend_auth.sql`、`sql/consult.sql` 和 `sql/lan_sync.sql`（都是 `IF NOT EXISTS`，可重复执行）。首次启动若 `admin_user` 为空，会创建配置里的默认管理员，并补齐三个演示医生：
 
 | 账号 | 密码 | 角色 | 科室 |
 |---|---|---|---|
@@ -153,9 +155,43 @@ App 收回复  →  GET  /api/consult/messages?sinceId=  5 秒轮询，拉到后
 
 页面文案、颜色和图表结构与原页面一致；图表明细使用原页面数值作为演示数据。连接 MySQL 后，核心计数（用户数、设备数、今日答疑、待答问题、风险预警）自动改为从 `app_user` / `device` / `consult_message` / `wrist_risk_event` 实时统计，页面底部会标注数据来源。
 
+## 手机局域网同步（Android → 本后端 → 医生网页）
+
+安卓端合入的 `LanClient` / `DeviceReporter` 原先按桌面主机 `wristguard.db` 那套协议调用，
+仓库里并没有那个主机进程。现在把这些接口直接映射到本后端，手机和医生网页共用一个服务：
+
+```
+ESP32-C3 --BLE--> Android --HTTP--> server:8080 --MySQL--> 医生网页
+```
+
+| 接口 | 作用 |
+|---|---|
+| `POST /api/auth/login\|register` | 兼容 `username/password`，同时下发 `TENON_SESSION` 和 `wg_session` 两个 Cookie |
+| `GET /api/patients/me` | 返回 `patient.id`（安卓端保存为 patient_id） |
+| `POST /api/sessions` | 按 `client_id` 幂等建会话 |
+| `POST /api/records:batch` | 1Hz 腕带抽样批量写入 `device_record` |
+| `POST /api/alerts` | 风险告警写入 `device_alert` |
+| `GET /api/ai/status`、`POST /api/ai/chat` | 未配置 Key 时明确返回 `no_key`，安卓回落本地导诊 Agent |
+
+配置方法：
+
+1. 电脑和手机连同一个 WiFi，查电脑局域网 IP（`ipconfig`，如 `192.168.0.102`）。注意虚拟机网卡
+   （`192.168.196.x`）不是手机能访问的那个地址。
+2. 双击 `server\start.bat config.properties`，服务监听 `0.0.0.0:8080`，局域网可直连。
+3. App「咨询 → 服务器」或「我的 → 云端连接」填 `192.168.0.102:8080`，账号
+   `patient@tendonai.cn / 123456`，勾选同意。局域网配对登录视为已同意上传。
+4. 手环页连上 ESP32-C3 后，App 每 1 秒抽样、每 10 条批量上报；断网进本地 outbox，恢复后重传。
+
+蓝牙收不到数据时，在 App「手环连接 → 蓝牙链路诊断」查看判定链：
+`状态 → 权限/蓝牙 → CCCD 订阅 → 通知块 → 有效帧 → 最近一帧`。
+
+- 通知块为 0：订阅/连接问题（ROM 拒写 CCCD、设备没广播、连错设备）。
+- 通知块在涨、有效帧停在 0：协议或 CRC 问题（固件与 App 版本不一致）。
+- 有效帧来过但「最近一帧」持续增大：固件侧 I2C 传感器掉线，看 ESP32 串口 `[A] 本秒 0 帧（I2C 故障）`。
+
 ## 已知边界
 
 - 会话表在内存里，进程重启即失效；多实例部署请换 Redis。
 - 未启用 HTTPS，生产环境需在反向代理层终止 TLS。
-- 当前没有实现逐帧上传接口，只集成了表结构和登录链路；上传接口可直接往 `wrist_frame_batch` + `wrist_frame` 写。
+- 手机上报的是 1Hz 抽样（`device_record`），**50Hz 原始姿态帧 `wrist_frame` 的上传接口仍未实现**；医生端姿态曲线目前是演示数据。
 - 看板图表是演示数据，不能作为真实业务结论。

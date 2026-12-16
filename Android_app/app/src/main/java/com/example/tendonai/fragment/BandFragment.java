@@ -24,6 +24,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
@@ -186,6 +187,7 @@ public class BandFragment extends Fragment implements BleManager.Listener {
         btnConnectAction.setOnClickListener(v -> onConnectAction());
         view.findViewById(R.id.btnStartMonitor).setOnClickListener(v -> startMonitoring());
         view.findViewById(R.id.btnWearGuide).setOnClickListener(v -> openWearGuide());
+        view.findViewById(R.id.btnBleDiag).setOnClickListener(v -> showBleDiagnostics());
         view.findViewById(R.id.btnCalibrate).setOnClickListener(v -> onCalibrate());
         view.findViewById(R.id.cardCalib).setOnClickListener(v -> onCalibrate());
         view.findViewById(R.id.rowDev1).setOnClickListener(v -> onDeviceClick(0));
@@ -348,6 +350,18 @@ public class BandFragment extends Fragment implements BleManager.Listener {
         }
         // TODO: implement — 在这里开启本地采样会话（写数据库 / 记录起止时间 / 上报），
         //       实时帧已经通过 onFrame(BleProtocol.ImuFrame) 回调送达，可直接消费。
+    }
+
+    /**
+     * 蓝牙链路诊断：把扫描/连接/订阅/收包/解帧的结果直接呈现给使用者。
+     * 固件正常但传感器 I2C 挂掉时，这里会显示「通知块有、有效帧停」，能一眼区分协议问题和硬件问题。
+     */
+    private void showBleDiagnostics() {
+        new AlertDialog.Builder(requireContext())
+                .setTitle(R.string.band_diag_title)
+                .setMessage(getString(R.string.band_diag_hint) + "\n\n" + ble.getDiagnostics())
+                .setPositiveButton(R.string.consult_cancel, null)
+                .show();
     }
 
     /** 点击「查看佩戴指引」——预留业务页。 */

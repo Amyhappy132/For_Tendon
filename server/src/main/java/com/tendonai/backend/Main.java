@@ -159,6 +159,14 @@ public final class Main {
             doctorChatApi(ex, path, method, req);
             return;
         }
+        // 安卓局域网同步（LanClient / DeviceReporter）走同一套后端，
+        // 不再需要另起一个桌面主机进程。
+        if (path.startsWith("/api/patients/") || path.startsWith("/api/sessions")
+                || path.startsWith("/api/records:batch") || path.startsWith("/api/alerts")
+                || path.startsWith("/api/ai/")) {
+            LanApi.handle(ex, path, method, req);
+            return;
+        }
 
         switch (path) {
             case "/api/auth/login" -> adminLogin(ex, req);
@@ -189,6 +197,15 @@ public final class Main {
         }
         AuthStore.Result r = store.adminLogin(username, password, ip);
         if (!r.ok()) {
+            // LAN 配对登录：安卓 LanClient 也用 /api/auth/login + username/password，
+            // 但它没有 consent 字段；配对成功后视为已同意上传（start.bat 日志会提示）。
+            // 管理员/医生账号仍优先走上面的分支，不受影响。
+            AuthStore.Result app = store.appLogin(username, password, true, policy, ip);
+            if (app.ok()) {
+                THROTTLE.clear(ip);
+                issue(ex, app.principal());
+                return;
+            }
             THROTTLE.fail(ip);
             HttpUtil.json(ex, 401, HttpUtil.error(reason(r.reason())));
             return;
@@ -216,9 +233,13 @@ public final class Main {
 
     private static void appRegister(HttpExchange ex, Map<String, Object> req) throws IOException {
         String account = Json.string(req, "account", "").trim();
+        // LanClient 用 username 字段注册；网页端仍用 account。
+        boolean lanPair = account.isEmpty();
+        if (lanPair) account = Json.string(req, "username", "").trim();
         String password = Json.string(req, "password", "");
         String name = Json.string(req, "displayName", "");
-        boolean consent = Json.bool(req, "consent");
+        if (name.isEmpty()) name = Json.string(req, "name", "患者");
+        boolean consent = Json.bool(req, "consent") || lanPair;
         String ip = HttpUtil.ip(ex);
         if (account.isEmpty() || password.length() < 6) {
             HttpUtil.json(ex, 400, HttpUtil.error("账号不能为空，密码至少 6 位"));
@@ -238,11 +259,14 @@ public final class Main {
 
     private static void issue(HttpExchange ex, Principal p) throws IOException {
         String token = sessions.create(p);
-        ex.getResponseHeaders().add("Set-Cookie", HttpUtil.COOKIE + "=" + token
-                + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + (720 * 60));
+        String cookieAttrs = "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + (720 * 60);
+        ex.getResponseHeaders().add("Set-Cookie", HttpUtil.COOKIE + "=" + token + cookieAttrs);
+        // 安卓 LanClient 从 wg_session 这个 Cookie 里取令牌；两个 Cookie 指向同一个会话。
+        ex.getResponseHeaders().add("Set-Cookie", "wg_session=" + token + cookieAttrs);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("ok", true);
         data.put("token", token);
+        data.put("session_id", token);
         data.put("userId", p.id());
         data.put("account", p.account());
         data.put("name", p.name());
@@ -254,6 +278,7 @@ public final class Main {
     private static void logout(HttpExchange ex) throws IOException {
         sessions.invalidate(HttpUtil.cookie(ex, HttpUtil.COOKIE));
         ex.getResponseHeaders().add("Set-Cookie", HttpUtil.COOKIE + "=; Path=/; HttpOnly; Max-Age=0");
+        ex.getResponseHeaders().add("Set-Cookie", "wg_session=; Path=/; HttpOnly; Max-Age=0");
         HttpUtil.json(ex, 200, Map.of("ok", true));
     }
 
@@ -507,7 +532,12 @@ public final class Main {
         return def;
     }
 
-    private static Principal current(HttpExchange ex) {
+    /** 供局域网兼容层按 wg_session Cookie 解析会话使用。 */
+    static Principal sessionPrincipal(String token) {
+        return token == null || token.isEmpty() ? null : sessions.get(token);
+    }
+
+    static Principal current(HttpExchange ex) {
         String token = HttpUtil.cookie(ex, HttpUtil.COOKIE);
         if (token == null || token.isEmpty()) {
             String auth = ex.getRequestHeaders().getFirst("Authorization");
