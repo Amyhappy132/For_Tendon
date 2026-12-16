@@ -382,7 +382,21 @@ public final class Main {
             HttpUtil.json(ex, 403, HttpUtil.error("当前角色无权访问该看板"));
             return;
         }
-        HttpUtil.json(ex, 200, doctor ? DashboardData.doctor() : DashboardData.operation());
+        if (doctor) {
+            String name = null, title = null;
+            if ("DOCTOR".equals(p.role())) {
+                name = p.name();
+                for (Map<String, Object> d : Chat.doctors()) {
+                    if (d.get("id") instanceof Number n && n.longValue() == p.id()) {
+                        title = String.valueOf(d.getOrDefault("title", ""));
+                        break;
+                    }
+                }
+            }
+            HttpUtil.json(ex, 200, DashboardData.doctor(name, title));
+            return;
+        }
+        HttpUtil.json(ex, 200, DashboardData.operation());
     }
 
     // ============================================================

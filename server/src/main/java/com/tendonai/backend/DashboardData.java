@@ -15,8 +15,12 @@ import java.util.Map;
 public final class DashboardData {
     private DashboardData() {}
 
-    public static Map<String, Object> doctor() {
+    public static Map<String, Object> doctor(String displayName, String title) {
         Map<String, Object> m = demoDoctor();
+        // 看板头部显示当前登录医生，而不是写死的演示姓名
+        Map<String, Object> doctor = asMap(m, "doctor");
+        if (displayName != null && !displayName.isEmpty()) doctor.put("name", displayName);
+        if (title != null && !title.isEmpty()) doctor.put("title", title);
         String source = "demo";
         if (DB.available()) {
             try (Connection c = DB.connection(); Statement st = c.createStatement()) {
