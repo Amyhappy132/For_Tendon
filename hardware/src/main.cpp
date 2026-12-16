@@ -489,6 +489,22 @@ bool readImu(uint8_t addr, float& ax, float& ay, float& az, float& gx, float& gy
     return true;
 }
 
+/**
+ * 带重试的 IMU 读取。
+ *
+ * 串口实测：两块传感器会"整秒同时失败"（fail0/1=1/1 与正常秒交替），
+ * 单次事务失败就放弃会让这一秒一帧都发不出去。这里在 1ms 内重试 3 次，
+ * 绝大多数瞬态错误都能救回来；真掉线时才交给 recoverI2c() 重建总线。
+ */
+static bool readImuRetry(uint8_t addr, float& ax, float& ay, float& az,
+                         float& gx, float& gy, float& gz) {
+    for (int i = 0; i < 3; i++) {
+        if (readImu(addr, ax, ay, az, gx, gy, gz)) return true;
+        delayMicroseconds(300);
+    }
+    return false;
+}
+
 // ============================================================
 // 核心：单传感器一步融合
 // ============================================================
@@ -1004,7 +1020,10 @@ void initBle() {
 
 // I2C 时钟：默认 400kHz。杜邦线较长 / 传感器供电偏弱时总线会撑不住，
 // 自愈逻辑会在反复掉线后自动降速（见 recoverI2c）。
-static uint32_t i2cClockHz = 400000;
+// 两块 MPU6050 挂在同一条杜邦线总线，400kHz 在长线下会周期性整秒读失败
+// （串口实测 fail0/1=1/1 与正常秒交替）。默认降到 100kHz 换取稳定，
+// 50Hz 读取 2×14 字节的带宽完全够用。
+static uint32_t i2cClockHz = 100000;
 
 /**
  * 把一块 MPU6050 的必要寄存器写一遍。
@@ -1035,6 +1054,11 @@ static bool mpuConfigure(uint8_t addr) {
 void initMpu() {
     Wire.begin(8, 9);    // SDA=8, SCL=9（ESP32-C3）
     Wire.setClock(i2cClockHz);
+    Wire.setTimeout(5);  // 单字节事务最多等 5ms，避免总线卡死拖住整个 50Hz 循环
+
+    // MPU6050 上电后要一点时间才响应 WHO_AM_I；立即读会得到 0x00，
+    // 容易被误判成"没焊好"。等 20ms 再报，和后面的寄存器配置分开看。
+    delay(20);
 
     // 先报一遍 WHO_AM_I：远端那块 AD0 没接 3V3 时只会看到 0x68，接线问题一眼可见
     uint8_t addrs[2] = { MPU0_ADDR, MPU1_ADDR };
@@ -1108,6 +1132,7 @@ static void recoverI2c() {
     i2cBusClear();
     Wire.begin(8, 9);
     Wire.setClock(i2cClockHz);
+    Wire.setTimeout(5);
 
     const bool okA = mpuConfigure(MPU0_ADDR);
     const bool okB = mpuConfigure(MPU1_ADDR);
@@ -1220,8 +1245,10 @@ void loop() {
     // 把 115200 带宽占满，连正常日志都看不到。
     const bool attempted = (now >= i2cCooldownUntil);
     if (attempted) {
-        ok0 = readImu(MPU0_ADDR, a[0][0], a[0][1], a[0][2], g[0][0], g[0][1], g[0][2]);
-        ok1 = readImu(MPU1_ADDR, a[1][0], a[1][1], a[1][2], g[1][0], g[1][1], g[1][2]);
+        ok0 = readImuRetry(MPU0_ADDR, a[0][0], a[0][1], a[0][2], g[0][0], g[0][1], g[0][2]);
+        // 两块传感器背靠背事务偶发失败，中间留 100us 让总线释放。
+        delayMicroseconds(100);
+        ok1 = readImuRetry(MPU1_ADDR, a[1][0], a[1][1], a[1][2], g[1][0], g[1][1], g[1][2]);
         if (ok0 && ok1) {
             i2cFailStreak = 0;
         } else {
@@ -1237,9 +1264,10 @@ void loop() {
         // 没有可信姿态，提醒计时作废：不能拿上一次的角度继续累计
         resetPostureAlert();
 
-        // 连续失败到阈值就重建总线（每秒最多一次）
-        if (attempted && i2cFailStreak >= 10) {
-            i2cCooldownUntil = now + 500;   // 500ms 内不再碰总线，压掉错误刷屏
+        // 连续失败到阈值才重建总线。加了 readImuRetry 后，偶发单次错误
+        // 不会再触发重建；阈值从 10 提到 25，避免"重建完又立刻失败"的震荡。
+        if (attempted && i2cFailStreak >= 25) {
+            i2cCooldownUntil = now + 800;   // 800ms 内不再碰总线，压掉错误刷屏
             if (now - i2cRecoverAt >= 1000) {
                 i2cRecoverAt = now;
                 recoverI2c();
