@@ -32,6 +32,8 @@ public final class Ai {
     /** 是否使用 Ollama 原生 /api/chat 协议（否则走 OpenAI 兼容 /v1/chat/completions）。 */
     private static boolean nativeOllama = false;
     private static boolean ollamaUrlSet = false;
+    /** Ollama 思考开关：null=不传，false/true 透传 think 字段（/api/chat 下可关闭深思）。 */
+    private static Boolean think = null;
 
     private static final HttpClient CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -63,6 +65,13 @@ public final class Ai {
             maxTokens = mt > 0 ? mt : 1024;
             int ts = config.getInt("ai.ollama.timeoutSeconds", 120);
             timeoutSeconds = ts > 0 ? ts : 120;
+            think = null;
+            String thinkStr = config.get("ai.ollama.think", "");
+            if (thinkStr != null && !thinkStr.isBlank()) {
+                String t = thinkStr.trim().toLowerCase();
+                if ("false".equals(t) || "0".equals(t) || "no".equals(t)) think = Boolean.FALSE;
+                else if ("true".equals(t) || "1".equals(t) || "yes".equals(t)) think = Boolean.TRUE;
+            }
         } else {
             String key = config.get("ai.deepseek.key", "");
             if (key == null || key.isBlank()) {
@@ -77,6 +86,7 @@ public final class Ai {
             maxTokens = mt > 0 ? mt : 1024;
             timeoutSeconds = 45;
             nativeOllama = false;
+            think = null;
         }
     }
 
@@ -118,6 +128,10 @@ public final class Ai {
         body.put("model", model);
         body.put("messages", messages);
         body.put("stream", false);
+        if ("ollama".equals(provider) && think != null) {
+            // /api/chat 原生协议支持 think=false，可关闭推理型模型的长时间深思
+            body.put("think", think);
+        }
         if (nativeOllama) {
             Map<String, Object> options = new LinkedHashMap<>();
             options.put("num_predict", maxTokens);

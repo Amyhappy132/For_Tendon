@@ -192,7 +192,8 @@ public final class LanClient {
             conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setRequestMethod(method);
             conn.setConnectTimeout(8000);
-            conn.setReadTimeout(12000);
+            // AI 对话由远端大模型生成可能耗时几十秒，单独放宽读取超时
+            conn.setReadTimeout(path.startsWith("/api/ai/") ? 180000 : 12000);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "application/json");
 
