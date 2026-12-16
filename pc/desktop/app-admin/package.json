@@ -1,9 +1,0 @@
-{
-  "name": "brace-admin-desktop",
-  "productName": "腱鞘炎智能护腕-管理端",
-  "version": "1.0.0",
-  "description": "腱鞘炎智能护腕-管理端 桌面版",
-  "main": "main.js",
-  "license": "UNLICENSED",
-  "private": true
-}
