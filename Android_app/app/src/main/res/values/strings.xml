@@ -583,6 +583,10 @@
     <string name="consult_ai_pain">疼痛明显或持续加重时先减少用力、局部冷敷，并尽快转人工由医生判断。</string>
     <string name="consult_ai_train">训练安排要看今天的负荷：负荷偏高时先休息和牵伸，负荷低时再循序渐进增加组数。</string>
     <string name="consult_ai_metric_fmt">今日负荷指数 %1$d，平均关节角 %2$d°。</string>
+    <string name="consult_ai_metric_ext_fmt">活动度 %1$d°，高负荷累计 %2$d 分钟，姿态合理占比 %3$d%%。</string>
+    <string name="consult_ai_metric_ext_noposture_fmt">活动度 %1$d°，高负荷累计 %2$d 分钟。</string>
+    <string name="consult_ai_thinking">AI 正在思考</string>
+    <string name="consult_ai_busy">AI 正在思考中，请稍候…</string>
     <string name="consult_ai_low">负荷处于低位，保持每小时起身活动与手腕放松即可。</string>
     <string name="consult_ai_mid">有轻度屈曲累积，工作 40 分钟后做 10 次腕部背伸牵伸。</string>
     <string name="consult_ai_high">高负荷时间偏多，建议冷敷并减少持续屈曲动作。</string>

@@ -102,9 +102,16 @@ public final class ConsultCloud {
         if (m.hasData) {
             sb.append("\n\n")
                     .append(context.getString(R.string.consult_ai_metric_fmt,
-                            Math.round(m.loadScore), Math.round(m.avgDeg)))
-                    .append("\n")
-                    .append(loadAdvice(context, m));
+                            Math.round(m.loadScore), Math.round(m.avgDeg)));
+            if (m.hasPosture) {
+                sb.append(context.getString(R.string.consult_ai_metric_ext_fmt,
+                        Math.round(m.rom), Math.round(m.flexMillis / 60000f),
+                        Math.round(m.postureRatio() * 100f)));
+            } else {
+                sb.append(context.getString(R.string.consult_ai_metric_ext_noposture_fmt,
+                        Math.round(m.rom), Math.round(m.flexMillis / 60000f)));
+            }
+            sb.append("\n").append(loadAdvice(context, m));
         }
         return sb.toString();
     }

@@ -34,8 +34,11 @@ import com.example.tendonai.data.ConsultCloud;
 import com.example.tendonai.data.ConsultMessage;
 import com.example.tendonai.data.ConsultSession;
 import com.example.tendonai.data.ConsultStore;
+import com.example.tendonai.data.DailyRecord;
 import com.example.tendonai.data.DeviceReporter;
 import com.example.tendonai.data.LanClient;
+import com.example.tendonai.data.Metrics;
+import com.example.tendonai.data.MetricsStore;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -92,6 +95,28 @@ public class ConsultFragment extends Fragment {
     private TextView btnPickDoctor;
     private EditText etMessage;
     private RecyclerView recyclerChat;
+
+    /** AI 思考占位气泡（不写入本地存储）；thinkingIndex 指向它在 messages 中的位置。 */
+    private static final String[] THINK_DOTS = {"", ".", "..", "..."};
+    private final Handler thinkingHandler = new Handler(Looper.getMainLooper());
+    private int thinkingIndex = -1;
+    private int thinkingPhase = 0;
+    private final Runnable thinkingTask = new Runnable() {
+        @Override
+        public void run() {
+            if (thinkingIndex < 0 || thinkingIndex >= messages.size() || adapter == null) return;
+            ConsultMessage old = messages.get(thinkingIndex);
+            if (old.sender != ConsultMessage.SENDER_AI) {
+                thinkingIndex = -1;
+                return;
+            }
+            thinkingPhase = (thinkingPhase + 1) % THINK_DOTS.length;
+            messages.set(thinkingIndex, new ConsultMessage(old.time, ConsultMessage.SENDER_AI,
+                    getString(R.string.consult_ai_thinking) + THINK_DOTS[thinkingPhase]));
+            adapter.notifyItemChanged(thinkingIndex);
+            thinkingHandler.postDelayed(this, 450L);
+        }
+    };
 
     /** 医生回复靠轮询拉，5 秒一次，页面不可见时停掉。 */
     private static final long POLL_MS = 5000L;
@@ -211,6 +236,8 @@ public class ConsultFragment extends Fragment {
     @Override
     public void onDestroyView() {
         pollHandler.removeCallbacks(pollTask);
+        thinkingHandler.removeCallbacks(thinkingTask);
+        thinkingIndex = -1;
         // 释放 DeepSeek 的线程池，避免离开页面后还挂着连接
         if (deepSeek != null) deepSeek.shutdown();
         super.onDestroyView();
@@ -578,6 +605,10 @@ public class ConsultFragment extends Fragment {
             toast(R.string.consult_err_empty);
             return;
         }
+        if (mode == MODE_AI && thinkingIndex >= 0) {
+            toastText(getString(R.string.consult_ai_busy));
+            return;
+        }
         if (!session.isLoggedIn()) {
             showLoginDialog();
             return;
@@ -620,6 +651,7 @@ public class ConsultFragment extends Fragment {
 
     private void requestAi(String text) {
         List<ChatMessage> payload = buildAiContext(text);
+        showAiThinking();
         // 1) 已接入局域网主机：优先走主机代理（Key 由管理员在管理端配置，客户端不持有）
         if (BackendConfig.loggedIn(requireContext())) {
             requestAiViaHost(payload, text);
@@ -665,6 +697,7 @@ public class ConsultFragment extends Fragment {
             if (!isAdded()) return;
             requireActivity().runOnUiThread(() -> {
                 if (fok) {
+                    hideAiThinking();
                     append(ConsultMessage.SENDER_AI, freply);
                     return;
                 }
@@ -692,6 +725,7 @@ public class ConsultFragment extends Fragment {
             @Override
             public void onSuccess(String answer) {
                 if (!isAdded() || getView() == null) return;
+                hideAiThinking();
                 append(ConsultMessage.SENDER_AI, answer);
             }
 
@@ -709,7 +743,7 @@ public class ConsultFragment extends Fragment {
     /** 取最近 12 条对话做上下文，避免 token 越滚越大。 */
     private List<ChatMessage> buildAiContext(String text) {
         List<ChatMessage> ctx = new ArrayList<>();
-        ctx.add(ChatMessage.system(AI_SYSTEM_PROMPT));
+        ctx.add(ChatMessage.system(AI_SYSTEM_PROMPT + buildMetricsContext()));
         int from = Math.max(0, messages.size() - 12);
         for (int i = from; i < messages.size(); i++) {
             ConsultMessage m = messages.get(i);
@@ -727,8 +761,103 @@ public class ConsultFragment extends Fragment {
     private void fallbackAi(String text) {
         ConsultCloud.requestAi(requireContext(), text, result -> {
             if (!isAdded() || getView() == null) return;
+            hideAiThinking();
             append(ConsultMessage.SENDER_AI, result);
         });
+    }
+
+    /** 在 AI 回复位置插入「AI 正在思考」气泡并做点号动画，不写入本地消息存储。 */
+    private void showAiThinking() {
+        if (adapter == null || thinkingIndex >= 0) return;
+        ConsultMessage m = new ConsultMessage(ConsultMessage.SENDER_AI,
+                getString(R.string.consult_ai_thinking));
+        messages.add(m);
+        thinkingIndex = messages.size() - 1;
+        thinkingPhase = 0;
+        adapter.notifyItemInserted(thinkingIndex);
+        recyclerChat.scrollToPosition(thinkingIndex);
+        thinkingHandler.removeCallbacks(thinkingTask);
+        thinkingHandler.postDelayed(thinkingTask, 450L);
+    }
+
+    /** 移除思考占位气泡（成功、失败、回落本地都调用，幂等）。 */
+    private void hideAiThinking() {
+        thinkingHandler.removeCallbacks(thinkingTask);
+        int idx = thinkingIndex;
+        thinkingIndex = -1;
+        if (idx >= 0 && idx < messages.size() && adapter != null) {
+            ConsultMessage m = messages.get(idx);
+            if (m.sender == ConsultMessage.SENDER_AI && m.text != null
+                    && m.text.startsWith(getString(R.string.consult_ai_thinking))) {
+                messages.remove(idx);
+                adapter.notifyItemRemoved(idx);
+            }
+        }
+    }
+
+    /**
+     * 把 App 本机腕带数据整理成上下文交给大模型，让 AI 回答能引用真实的今日负荷、
+     * 关节角度与姿态数据，而不是空泛套话。数据源与数据页/手环页一致。
+     */
+    private String buildMetricsContext() {
+        if (!isAdded()) return "";
+        MetricsStore ms = MetricsStore.get(requireContext());
+        Metrics m = ms.getToday();
+        StringBuilder sb = new StringBuilder();
+        sb.append("\n\n【用户腕带设备监测数据（来自 App 本机 ESP32 腕带，回答时请结合这些真实数据）】\n");
+        if (!m.hasData) {
+            sb.append("- 今日暂无有效腕带监测数据（设备未连接或尚未采集到有效帧）。\n");
+        } else {
+            sb.append(String.format(Locale.CHINA,
+                    "- 今日采样 %d 帧，有效佩戴约 %.1f 分钟\n",
+                    m.frames, m.activeMillis / 60000f));
+            sb.append(String.format(Locale.CHINA,
+                    "- 今日负荷指数 %.0f/100（%s）；关节屈伸角平均 %.1f°，峰值 %.1f°，谷值 %.1f°，活动度 ROM %.1f°\n",
+                    m.loadScore, loadLevelLabel(m.loadLevel()), m.avgDeg, m.maxDeg, m.minDeg, m.rom));
+            sb.append(String.format(Locale.CHINA,
+                    "- 当前关节屈伸角 %.1f°；高负荷屈曲(>30°)累计 %.1f 分钟，过度屈曲(>45°)累计 %.1f 分钟\n",
+                    m.currentDeg, m.flexMillis / 60000f, m.highMillis / 60000f));
+            if (m.hasPosture) {
+                sb.append(String.format(Locale.CHINA,
+                        "- 前臂姿态：当前侧偏 %.1f°、俯仰 %.1f°；今日平均侧偏 %.1f°、俯仰 %.1f°；姿态合理占比 %.0f%%；当前结论：%s\n",
+                        m.currentRoll, m.currentPitch, m.avgRoll, m.avgPitch,
+                        m.postureRatio() * 100f, postureLabel(m.postureLevel())));
+            } else {
+                sb.append("- 前臂姿态：暂无姿态数据（老固件或尚未采集）\n");
+            }
+        }
+        sb.append("- 腕带连接状态：")
+                .append(ms.isStreaming() ? "已连接，正在实时采集"
+                        : (ms.isReady() ? "已连接，但暂无新数据帧" : "未连接"))
+                .append("\n");
+
+        List<DailyRecord> hist = ms.history(7);
+        StringBuilder days = new StringBuilder();
+        for (DailyRecord d : hist) {
+            if (!d.hasData) continue;
+            if (days.length() > 0) days.append("；");
+            days.append(d.key).append(" 负荷 ").append(Math.round(d.loadScore))
+                    .append("/100（平均 ").append(String.format(Locale.CHINA, "%.1f°", d.avgDeg)).append("）");
+        }
+        if (days.length() > 0) {
+            sb.append("- 近 7 天有记录日负荷：").append(days).append("\n");
+        }
+        return sb.toString();
+    }
+
+    private static String loadLevelLabel(int level) {
+        switch (level) {
+            case 3: return "过高";
+            case 2: return "偏高";
+            case 1: return "轻度";
+            default: return "正常";
+        }
+    }
+
+    private static String postureLabel(int level) {
+        if (level >= Metrics.POSTURE_BAD) return "不良";
+        if (level == Metrics.POSTURE_WARN) return "需留意";
+        return "合理";
     }
 
     private void append(int sender, String text) {
