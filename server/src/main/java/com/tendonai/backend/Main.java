@@ -63,7 +63,7 @@ public final class Main {
             System.out.println("  存储模式 " + (memory ? "memory(演示)" : "mysql")
                     + "，数据库 " + (DB.available() ? "可用" : "不可用"));
             System.out.println("  演示医生 doctor / doctor123（另有 doctor2、doctor3）");
-            System.out.println("  AI      DeepSeek " + (Ai.configured() ? "已配置（/api/ai/chat 走云端）" : "未配置（App 回落本地导诊）"));
+            System.out.println("  AI      " + Ai.label() + (Ai.configured() ? " 已配置（/api/ai/chat 走远端模型）" : " 未配置（App 回落本地导诊）"));
         } else {
             // 控制台代码页（如 437/1252）无法编码汉字，System.out 会把每个汉字替换成 '?'，
             // 与其打出一排问号，不如退回英文，保证信息可读。
@@ -73,7 +73,7 @@ public final class Main {
             System.out.println("  Store     " + (memory ? "memory(demo)" : "mysql")
                     + ", database " + (DB.available() ? "ok" : "unavailable"));
             System.out.println("  Demo doctor: doctor / doctor123 (also doctor2, doctor3)");
-            System.out.println("  AI      DeepSeek " + (Ai.configured() ? "configured (/api/ai/chat online)" : "not configured (app falls back to local agent)"));
+            System.out.println("  AI      " + Ai.label() + (Ai.configured() ? " configured (/api/ai/chat online)" : " not configured (app falls back to local agent)"));
         }
     }
 

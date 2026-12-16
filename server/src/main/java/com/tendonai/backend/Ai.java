@@ -10,71 +10,131 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * DeepSeek Chat Completions 代理（OpenAI 兼容协议）。
+ * AI 对话代理，支持两种提供方：
+ * <ul>
+ *   <li>{@code deepseek}：DeepSeek 云端 Chat Completions（OpenAI 兼容协议）；</li>
+ *   <li>{@code ollama}：远程 Ollama 服务（OpenAI 兼容 /v1/chat/completions 或原生 /api/chat）。</li>
+ * </ul>
  *
- * <p>Key 只存在服务端配置（ai.deepseek.key）或环境变量 DEEPSEEK_API_KEY，
- * 接口只返回回答文本，永不下发 Key。未配置时返回 no_key，App 会回落到本地导诊 Agent。
+ * <p>Key 只存在服务端配置或环境变量，接口只返回回答文本，永不下发 Key。
+ * 未配置可用提供方时返回 no_key，App 会回落到本地导诊 Agent。
  */
 public final class Ai {
 
     private Ai() { }
 
+    private static String provider = "deepseek";
     private static String apiKey = "";
     private static String endpoint = "https://api.deepseek.com/chat/completions";
     private static String model = "deepseek-chat";
     private static int maxTokens = 1024;
+    private static int timeoutSeconds = 45;
+    /** 是否使用 Ollama 原生 /api/chat 协议（否则走 OpenAI 兼容 /v1/chat/completions）。 */
+    private static boolean nativeOllama = false;
+    private static boolean ollamaUrlSet = false;
 
     private static final HttpClient CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
     public static void configure(Config config) {
-        String key = config.get("ai.deepseek.key", "");
-        if (key == null || key.isBlank()) {
-            key = System.getenv("DEEPSEEK_API_KEY");
+        String p = config.get("ai.provider", "");
+        String ollamaUrl = config.get("ai.ollama.url", "");
+        if (p == null || p.isBlank()) {
+            // 没显式指定提供方时，配了 Ollama 地址就优先走 Ollama
+            p = (ollamaUrl != null && !ollamaUrl.isBlank()) ? "ollama" : "deepseek";
         }
-        apiKey = key == null ? "" : key.trim();
+        provider = p.trim().toLowerCase();
 
-        String url = config.get("ai.deepseek.url", "");
-        if (url != null && !url.isBlank()) endpoint = url.trim();
-
-        String m = config.get("ai.deepseek.model", "");
-        if (m != null && !m.isBlank()) model = m.trim();
-
-        int mt = config.getInt("ai.deepseek.maxTokens", 1024);
-        if (mt > 0) maxTokens = mt;
+        if ("ollama".equals(provider)) {
+            String url = ollamaUrl == null ? "" : ollamaUrl.trim();
+            ollamaUrlSet = !url.isEmpty();
+            if (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+            nativeOllama = url.endsWith("/api/chat");
+            if (!nativeOllama && !url.contains("/v1/chat/completions")) {
+                url = url + "/v1/chat/completions";
+            }
+            endpoint = url;
+            String m = config.get("ai.ollama.model", "");
+            model = (m == null || m.isBlank()) ? "qwen2.5:7b" : m.trim();
+            String key = config.get("ai.ollama.key", "");
+            apiKey = key == null ? "" : key.trim();
+            int mt = config.getInt("ai.ollama.maxTokens", 1024);
+            maxTokens = mt > 0 ? mt : 1024;
+            int ts = config.getInt("ai.ollama.timeoutSeconds", 120);
+            timeoutSeconds = ts > 0 ? ts : 120;
+        } else {
+            String key = config.get("ai.deepseek.key", "");
+            if (key == null || key.isBlank()) {
+                key = System.getenv("DEEPSEEK_API_KEY");
+            }
+            apiKey = key == null ? "" : key.trim();
+            String url = config.get("ai.deepseek.url", "");
+            endpoint = (url == null || url.isBlank()) ? "https://api.deepseek.com/chat/completions" : url.trim();
+            String m = config.get("ai.deepseek.model", "");
+            model = (m == null || m.isBlank()) ? "deepseek-chat" : m.trim();
+            int mt = config.getInt("ai.deepseek.maxTokens", 1024);
+            maxTokens = mt > 0 ? mt : 1024;
+            timeoutSeconds = 45;
+            nativeOllama = false;
+        }
     }
 
     public static boolean configured() {
+        if ("ollama".equals(provider)) {
+            return ollamaUrlSet;
+        }
         return !apiKey.isEmpty();
     }
 
+    public static String provider() {
+        return provider;
+    }
+
+    public static String model() {
+        return model;
+    }
+
+    /** 启动横幅展示用：如 “Ollama(qwen2.5:7b)” 或 “DeepSeek(deepseek-chat)”。 */
+    public static String label() {
+        String name = "ollama".equals(provider) ? "Ollama" : "DeepSeek";
+        return name + "(" + model + ")";
+    }
+
     /**
-     * 调用 DeepSeek。成功返回 {ok:true, content:"..."}；
+     * 调用当前配置的 AI。成功返回 {ok:true, content:"..."}；
      * 失败返回 {ok:false, error:"no_key|upstream_error|empty_response", msg:"..."}。
      */
     public static Map<String, Object> chat(List<Map<String, Object>> messages) {
         Map<String, Object> out = new LinkedHashMap<>();
+        String label = "ollama".equals(provider) ? "Ollama" : "DeepSeek";
         if (!configured()) {
             out.put("ok", false);
             out.put("error", "no_key");
-            out.put("msg", "管理员尚未配置 DeepSeek API Key");
+            out.put("msg", "管理员尚未配置 " + label + " 服务地址/Key");
             return out;
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", model);
         body.put("messages", messages);
         body.put("stream", false);
-        body.put("max_tokens", maxTokens);
+        if (nativeOllama) {
+            Map<String, Object> options = new LinkedHashMap<>();
+            options.put("num_predict", maxTokens);
+            body.put("options", options);
+        } else {
+            body.put("max_tokens", maxTokens);
+        }
         try {
-            HttpRequest req = HttpRequest.newBuilder()
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))
-                    .timeout(Duration.ofSeconds(45))
+                    .timeout(Duration.ofSeconds(timeoutSeconds))
                     .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + apiKey)
-                    .POST(HttpRequest.BodyPublishers.ofString(Json.str(body)))
-                    .build();
-            HttpResponse<String> resp = CLIENT.send(req, HttpResponse.BodyHandlers.ofString());
+                    .POST(HttpRequest.BodyPublishers.ofString(Json.str(body)));
+            if (!apiKey.isEmpty()) {
+                builder.header("Authorization", "Bearer " + apiKey);
+            }
+            HttpResponse<String> resp = CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofString());
             String raw = resp.body() == null ? "{}" : resp.body();
             Map<String, Object> parsed;
             try {
@@ -83,11 +143,19 @@ public final class Ai {
                 parsed = new LinkedHashMap<>();
             }
             if (resp.statusCode() / 100 != 2) {
-                Map<String, Object> errObj = Json.asObject(parsed.get("error"));
-                String detail = Json.string(errObj, "message", "HTTP " + resp.statusCode());
+                String detail;
+                Object err = parsed.get("error");
+                if (err instanceof Map<?, ?>) {
+                    Map<String, Object> errObj = Json.asObject(err);
+                    detail = Json.string(errObj, "message", "HTTP " + resp.statusCode());
+                } else if (err != null) {
+                    detail = String.valueOf(err);
+                } else {
+                    detail = Json.string(parsed, "message", "HTTP " + resp.statusCode());
+                }
                 out.put("ok", false);
                 out.put("error", "upstream_error");
-                out.put("msg", "DeepSeek 接口返回 " + resp.statusCode() + "：" + detail);
+                out.put("msg", label + " 接口返回 " + resp.statusCode() + "：" + detail);
                 return out;
             }
             String content = null;
@@ -98,13 +166,20 @@ public final class Ai {
                 content = Json.string(msg, "content", "");
             }
             if (content == null || content.trim().isEmpty()) {
+                // Ollama 原生 /api/chat 返回 {"message":{"role":"assistant","content":"..."}}
+                Map<String, Object> msg = Json.asObject(parsed.get("message"));
+                content = Json.string(msg, "content", "");
+            }
+            if (content == null || content.trim().isEmpty()) {
                 out.put("ok", false);
                 out.put("error", "empty_response");
-                out.put("msg", "DeepSeek 返回内容为空");
+                out.put("msg", label + " 返回内容为空");
                 return out;
             }
             out.put("ok", true);
             out.put("content", content);
+            out.put("provider", provider);
+            out.put("model", model);
             return out;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -115,7 +190,7 @@ public final class Ai {
         } catch (Exception e) {
             out.put("ok", false);
             out.put("error", "upstream_error");
-            out.put("msg", "调用 DeepSeek 失败：" + e.getMessage());
+            out.put("msg", "调用 " + label + " 失败：" + e.getMessage());
             return out;
         }
     }

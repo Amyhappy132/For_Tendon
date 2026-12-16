@@ -67,6 +67,8 @@ public final class LanApi {
             case "/api/ai/status" -> {
                 Map<String, Object> data = ok();
                 data.put("configured", Ai.configured());
+                data.put("provider", Ai.provider());
+                data.put("model", Ai.model());
                 HttpUtil.json(ex, 200, data);
             }
             case "/api/ai/chat" -> aiChat(ex, req);
