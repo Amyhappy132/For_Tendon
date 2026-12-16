@@ -607,6 +607,9 @@ Error generating stack: `+i.message+`
 </script>
 
 <!-- 管理员专属：API Key 管理（由 _inject_apikey.js 注入到管理端 ui/index.html） -->
+
+
+<!-- 管理员专属：API Key 管理（由 _inject_apikey.js 注入到管理端 ui/index.html） -->
 <button type="button" id="wg-apikey-fab" style="display:none">API Key 设置</button>
 
 <div id="wg-apikey-panel" role="dialog" aria-modal="true" aria-label="DeepSeek API Key 管理" style="display:none">
@@ -631,6 +634,20 @@ Error generating stack: `+i.message+`
       <div class="ap-srow">
         <span class="ap-k">最近修改</span>
         <span id="ap-updated" class="ap-muted">—</span>
+      </div>
+    </div>
+
+    <div class="ap-status">
+      <div class="ap-srow">
+        <span class="ap-k">自动配对</span>
+        <span id="ap-lan-state" class="ap-badge ap-badge-off">已关闭</span>
+      </div>
+      <label class="ap-lanrow">
+        <input type="checkbox" id="ap-lan-auto" />
+        <span>允许局域网内安卓 App 免配对码自动配对</span>
+      </label>
+      <div class="ap-hint" style="margin-top:6px">
+        开启后 App 打开登录页可自动发现本主机并完成配对；关闭时恢复必须输入 6 位配对码（默认关闭）。
       </div>
     </div>
 
@@ -704,6 +721,9 @@ Error generating stack: `+i.message+`
   #wg-apikey-panel .ap-hint{font-size:11.5px;line-height:1.65;color:#95a2b5}
   #wg-apikey-panel .st-valid{color:#0f6e56;font-weight:600}
   #wg-apikey-panel .st-bad{color:#a32d2d;font-weight:600}
+  #wg-apikey-panel .ap-lanrow{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#22354d;margin-top:8px;cursor:pointer;user-select:none}
+  #wg-apikey-panel .ap-lanrow input{width:16px;height:16px;accent-color:#185fa5;cursor:pointer}
+  #wg-apikey-panel .ap-lanrow input:disabled{cursor:default}
 </style>
 
 <script>
@@ -832,11 +852,57 @@ Error generating stack: `+i.message+`
     setBusy(false);
   }
 
+  // ---------------------------------------------------------------- 局域网自动配对开关
+  var lanBusy = false;
+
+  function renderLan(lan) {
+    var on = !!(lan && lan.auto_pair);
+    var st = $('ap-lan-state');
+    st.textContent = on ? '已开启' : '已关闭';
+    st.className = 'ap-badge ' + (on ? 'ap-badge-on' : 'ap-badge-off');
+    var cb = $('ap-lan-auto');
+    cb.checked = on;
+  }
+
+  async function loadLan() {
+    if (!window.__lan || !window.__lan.lanSettings) return;
+    try {
+      var r = await window.__lan.lanSettings();
+      if (r && r.ok && r.lan) renderLan(r.lan);
+      else if (r && r.forbidden) { /* 非管理员时面板本身不可见 */ }
+    } catch (e) {}
+  }
+
+  async function onLanToggle() {
+    if (lanBusy || !window.__lan || !window.__lan.setAutoPair) return;
+    var cb = $('ap-lan-auto');
+    var want = !!cb.checked;
+    lanBusy = true;
+    cb.disabled = true;
+    setMsg(want ? '正在开启自动配对…' : '正在关闭自动配对…', '');
+    try {
+      var r = await window.__lan.setAutoPair(want);
+      if (r && r.ok && r.lan) {
+        renderLan(r.lan);
+        setMsg(r.lan.auto_pair ? '已开启：同局域网安卓 App 可自动配对接入' : '已关闭：App 需输入 6 位配对码', 'ok');
+      } else {
+        cb.checked = !want;   // 失败时恢复原来状态，不改动主机配置
+        setMsg('设置失败：' + ((r && r.msg) || '未知错误'), 'err');
+      }
+    } catch (e) {
+      cb.checked = !want;
+      setMsg('设置失败：' + e.message, 'err');
+    }
+    cb.disabled = false;
+    lanBusy = false;
+  }
+
   function openPanel() {
     if (!isAdmin) return;
     $('wg-apikey-panel').style.display = 'flex';
     setMsg('');
     refresh();
+    loadLan();
   }
   function closePanel() { $('wg-apikey-panel').style.display = 'none'; }
   function showFab() { $('wg-apikey-fab').style.display = 'inline-block'; }
@@ -873,6 +939,7 @@ Error generating stack: `+i.message+`
       this.textContent = show ? '隐藏' : '显示';
     };
     $('ap-input').onkeydown = function (e) { if (e.key === 'Enter') doSave(); };
+    $('ap-lan-auto').onchange = onLanToggle;
 
     checkRole();
     timer = setInterval(checkRole, 3000);

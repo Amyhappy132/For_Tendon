@@ -335,6 +335,8 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('apikey:save', (_e, key) => lanClient.apiKeySave(key))
     ipcMain.handle('apikey:delete', () => lanClient.apiKeyDelete())
     ipcMain.handle('apikey:test', (_e, key) => lanClient.apiKeyTest(key))
+    ipcMain.handle('lan:settings', () => lanClient.lanSettings())
+    ipcMain.handle('lan:autoPair', (_e, on) => lanClient.setAutoPair(on))
     createWindow()
     startHostAndConnect()
     app.on('activate', () => {

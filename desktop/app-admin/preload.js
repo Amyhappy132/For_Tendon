@@ -46,7 +46,9 @@ contextBridge.exposeInMainWorld('__lan', {
   status () { return ipcRenderer.invoke('lan:status') },
   disconnect () { return ipcRenderer.invoke('lan:disconnect') },
   onReady (cb) { ipcRenderer.on('lan:ready', (_e, d) => cb(d)) },
-  hostInfo () { return ipcRenderer.invoke('lan:hostInfo') }
+  hostInfo () { return ipcRenderer.invoke('lan:hostInfo') },
+  lanSettings () { return ipcRenderer.invoke('lan:settings') },
+  setAutoPair (enabled) { return ipcRenderer.invoke('lan:autoPair', enabled) }
 })
 
 contextBridge.exposeInMainWorld('__data', {

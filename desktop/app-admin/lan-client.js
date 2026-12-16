@@ -294,10 +294,26 @@ async function apiKeyTest (key) {
   }
 }
 
+// ---------------------------------------------------------------- 局域网自动配对开关（管理员）
+async function lanSettings () {
+  try {
+    const r = await request('GET', '/api/admin/lan')
+    return r.json || { ok: false, msg: '读取失败' }
+  } catch (_) { return { ok: false, offline: true, msg: '主机不可达' } }
+}
+
+async function setAutoPair (enabled) {
+  try {
+    const r = await request('POST', '/api/admin/lan/auto-pair', { enabled: !!enabled })
+    return r.json || { ok: false, msg: '设置失败' }
+  } catch (_) { return { ok: false, offline: true, msg: '主机不可达' } }
+}
+
 module.exports = {
   init, discover, connect, status, disconnect,
   me, login, register, logout,
   apiKeyStatus, apiKeySave, apiKeyDelete, apiKeyTest,
+  lanSettings, setAutoPair,
   patients: () => getData('/api/patients'),
   patient: (id) => getData('/api/patients/' + id),
   records: (id) => getData('/api/patients/' + id + '/records'),
