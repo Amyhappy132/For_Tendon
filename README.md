@@ -11,6 +11,7 @@
 | `Android_app/` | 安卓 App（首页 / 理疗 / 手环 / 咨询 / 我的），含 BLE 采集、AI 问诊、云端登录与资料同步 | Java, minSdk 26, ViewBinding |
 | `server/` | Java 后端：登录授权、医生工作台、运营中心、MySQL 数据层 | JDK 17, `com.sun.net.httpserver`, JDBC，零第三方依赖 |
 | `hardware/` | ESP32-C3 双 MPU6050 腕关节姿态固件，100Hz 融合、50Hz BLE 回传 | PlatformIO, Arduino, NimBLE |
+| `pc/` | PC 端三件套：患者端（`patient/`，Python 主机/客户端）+ 医生端、管理端（`desktop/`，Electron 外壳） | Python 3.13 标准库 + MediaPipe + PyInstaller；Electron 31 |
 
 > `Android_app/esp32/` 是合并前的旧版固件（多文件拆分），已标 `ARCHIVED.md`，只作对照，固件一律改 `hardware/`。
 
