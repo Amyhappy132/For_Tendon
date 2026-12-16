@@ -554,10 +554,10 @@
     <string name="consult_login_note">登录会写入云端授权记录；后端不可达时退回本地登录，资料暂存本机。</string>
 
     <!-- 局域网主机（可选）：与患者端/医生端/管理端共用同一个 wristguard.db -->
-    <string name="consult_lan_label">同时接入局域网主机（与电脑三端共用数据）</string>
-    <string name="consult_lan_host_hint">主机地址，如 192.168.1.8:8770</string>
+    <string name="consult_lan_label">同时上报腕带数据到服务器（与医生端共用数据）</string>
+    <string name="consult_lan_host_hint">服务器地址，如 192.168.0.102:8080</string>
     <string name="consult_lan_pair_hint">6 位配对码（管理端界面可见）</string>
-    <string name="consult_lan_need_host">请填写局域网主机地址，如 192.168.1.8:8770</string>
+    <string name="consult_lan_need_host">请填写服务器地址，如 192.168.0.102:8080</string>
     <string name="consult_lan_ok_fmt">已接入局域网主机 %1$s，腕带数据将实时同步</string>
     <string name="consult_lan_fail_fmt">局域网主机接入失败：%1$s（不影响本机咨询）</string>
     <string name="consult_cancel">取消</string>
@@ -600,7 +600,7 @@
     <string name="consult_server_hint">如 192.168.1.10:8080</string>
     <string name="consult_server_saved">服务器地址已保存</string>
     <string name="consult_login_save">保存</string>
-    <string name="consult_server_note">模拟器填 10.0.2.2:8080；真机填电脑局域网 IP，手机与电脑需在同一网络。</string>
+    <string name="consult_server_note">模拟器填 10.0.2.2:8080；真机填电脑局域网 IP（如 192.168.0.102:8080），手机与电脑需在同一 WiFi。改一次即可，咨询与腕带数据上报共用这个地址。</string>
     <string name="consult_doctor_pick">选择医生</string>
     <string name="consult_doctor_change">更换</string>
     <string name="consult_doctor_none">当前医生：未选择 · 点击选择</string>

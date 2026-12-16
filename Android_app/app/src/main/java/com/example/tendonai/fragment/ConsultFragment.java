@@ -230,7 +230,10 @@ public class ConsultFragment extends Fragment {
         CheckBox lanBox = body.findViewById(R.id.cbLan);
         EditText lanHost = body.findViewById(R.id.etLanHost);
         EditText lanPair = body.findViewById(R.id.etLanPair);
-        lanHost.setText(BackendConfig.base(requireContext()));
+        // 老版本只在「服务器地址」里填过地址：这里兜底带出来，避免用户再手输一遍。
+        String lanBase = BackendConfig.base(requireContext());
+        if (lanBase.isEmpty()) lanBase = BackendClient.baseUrl(requireContext());
+        lanHost.setText(lanBase);
         lanPair.setText(BackendConfig.pair(requireContext()));
         lanBox.setChecked(BackendConfig.configured(requireContext()));
         lanBox.setOnCheckedChangeListener((b, checked) -> {
@@ -365,7 +368,12 @@ public class ConsultFragment extends Fragment {
         }, "wg-lan-login").start();
     }
 
-    /** 只填 IP 时自动补 http:// 与默认端口 8770（管理端主机端口）。 */
+    /**
+     * 局域网主机地址：只填 IP 时补 http:// 与后端端口 8080。
+     *
+     * 现在设备上报与咨询共用 server/ 的同一个进程，默认端口不再是旧管理端的 8770。
+     * 用户改过「服务器地址」后 lanHost 会自动同步，这里只负责容错。
+     */
     private static String normalizeLanBase(String s) {
         if (s == null) return "";
         String v = s.trim();
@@ -374,7 +382,7 @@ public class ConsultFragment extends Fragment {
         String host = v.replaceFirst("^https?://", "").replaceAll("/+$", "");
         if (host.isEmpty()) return "";
         boolean hasPort = host.matches(".*:\\d+$");
-        return scheme + host + (hasPort ? "" : ":8770");
+        return scheme + host + (hasPort ? "" : ":8080");
     }
 
     private void refreshLoginUi() {

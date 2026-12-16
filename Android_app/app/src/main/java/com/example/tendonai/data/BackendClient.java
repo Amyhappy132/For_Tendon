@@ -98,11 +98,15 @@ public final class BackendClient {
     }
 
     public static void setBaseUrl(Context context, String url) {
+        String normalized = normalize(url);
         context.getApplicationContext()
                 .getSharedPreferences(PREF, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY_BASE, normalize(url))
+                .putString(KEY_BASE, normalized)
                 .apply();
+        // 服务端已把「云端咨询」与「局域网设备上报」合并到同一个进程、同一个端口。
+        // 用户只应改一次地址：这里同步给 LanClient，否则手环数据仍发往旧的 8770 主机。
+        BackendConfig.saveServer(context, normalized, BackendConfig.pair(context));
     }
 
     /** 容错：没写协议补 http://，去掉末尾斜杠，空值回落到默认地址。 */
