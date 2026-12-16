@@ -66,16 +66,42 @@ public final class LanApi {
             case "/api/alerts" -> pushAlert(ex, req, p);
             case "/api/ai/status" -> {
                 Map<String, Object> data = ok();
-                data.put("configured", false);
+                data.put("configured", Ai.configured());
                 HttpUtil.json(ex, 200, data);
             }
-            case "/api/ai/chat" -> {
-                // 没有桌面主机就没有 DeepSeek Key；明确回 no_key，
-                // 安卓端收到后会回落到本机导诊 Agent，而不是一直转圈。
-                HttpUtil.json(ex, 200, withError("no_key", "管理员尚未配置 DeepSeek API Key"));
-            }
+            case "/api/ai/chat" -> aiChat(ex, req);
             default -> HttpUtil.json(ex, 404, withError("not_found", "接口不存在"));
         }
+    }
+
+    /** 校验 messages 后转发 DeepSeek；失败明确回 error+msg，由 App 回落本机 Agent。 */
+    private static void aiChat(HttpExchange ex, Map<String, Object> req) throws IOException {
+        Object raw = req.get("messages");
+        if (!(raw instanceof List<?> list) || list.isEmpty()) {
+            HttpUtil.json(ex, 400, withError("bad_request", "messages 必须是非空数组"));
+            return;
+        }
+        List<Map<String, Object>> messages = new ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> m)) continue;
+            String role = str(m, "role");
+            String content = str(m, "content");
+            if (content.isEmpty()) continue;
+            if (!"system".equals(role) && !"user".equals(role) && !"assistant".equals(role)) {
+                role = "user";
+            }
+            Map<String, Object> msg = new LinkedHashMap<>();
+            msg.put("role", role);
+            msg.put("content", content);
+            messages.add(msg);
+        }
+        if (messages.isEmpty()) {
+            HttpUtil.json(ex, 400, withError("bad_request", "messages 中没有有效内容"));
+            return;
+        }
+        Map<String, Object> result = Ai.chat(messages);
+        // Ai.chat 已返回 ok/content 或 ok:false + error + msg
+        HttpUtil.json(ex, 200, result);
     }
 
     private static void pushRecords(HttpExchange ex, Map<String, Object> req, Principal p)
