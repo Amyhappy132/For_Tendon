@@ -29,6 +29,7 @@ hiddenimports = [
     'lan_service',
     'remote_sync',
     'apikey_store',
+    'wrist_motion',
     'bluetooth_source',
 ]
 

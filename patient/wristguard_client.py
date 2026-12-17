@@ -68,6 +68,7 @@ import data_db                       # noqa: E402  (患者 / 会话 / 样本 / �
 import lan_service                   # noqa: E402  (局域网发现 / 配对 / 在线状态)
 import remote_sync                   # noqa: E402  (患者端 → 管理端主机 的增量同步)
 import apikey_store                  # noqa: E402  (DeepSeek API Key：服务端存管 / 检测 / 代理)
+import wrist_motion                  # noqa: E402  (双 MPU6050 腕关节运动学算法包)
 
 
 # ==================== 控制台编码（打包成 exe 后必需） ====================
@@ -198,6 +199,10 @@ class MonitorEngine:
             "enabled": False, "mode": "camera", "alpha_hw": 0.0,
             "label": "仅摄像头（硬件未连接/无有效帧）", "sides": {},
         }
+
+        # ---- 腕关节运动学（双 MPU6050 算法包，与视觉融合相互独立） ----
+        self.wrist_motion = wrist_motion.WristMotionTracker()
+        self._load_wrist_calibration()
 
         self._abort = False
 
@@ -355,6 +360,7 @@ class MonitorEngine:
         with self._lock:
             monitor = self.monitor
         running = self.running
+        now = time.time()
 
         info = {
             "running": running,
@@ -375,6 +381,7 @@ class MonitorEngine:
             "summary": self.last_summary,
             "bt": self._live_bt_status(),
             "fusion": dict(self.fusion_info),
+            "wrist_motion": self.wrist_motion.snapshot(now),
             "alarm_level": self.alarm_level,
             "version": "1.0",
         }
@@ -717,6 +724,107 @@ class MonitorEngine:
         self._save_settings()
         return True, "设置已保存"
 
+    # ---------- 腕关节运动学（双 MPU6050 算法包） ----------
+    def _wrist_calib_path(self):
+        return os.path.join(core.LOG_DIR, "wrist_motion_calib.json")
+
+    def _load_wrist_calibration(self):
+        try:
+            with open(self._wrist_calib_path(), "r", encoding="utf-8") as fh:
+                self.wrist_motion.import_calibration(json.load(fh))
+        except Exception:                                      # noqa: BLE001
+            pass
+
+    def _save_wrist_calibration(self):
+        try:
+            d = self.wrist_motion.export_calibration()
+            path = self._wrist_calib_path()
+            if d:
+                os.makedirs(core.LOG_DIR, exist_ok=True)
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(d, fh, ensure_ascii=False, indent=2)
+            elif os.path.exists(path):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        except Exception:                                      # noqa: BLE001
+            pass
+
+    def _on_imu_frame(self, frame):
+        """BLE 完整帧回调（在 BLE 线程执行）：q1=手背(远端)、q0=前臂(近端)。"""
+        try:
+            q0 = frame.get("q0") or (0.0, 0.0, 0.0, 0.0)
+            q1 = frame.get("q1") or (0.0, 0.0, 0.0, 0.0)
+            q_hand = wrist_motion.Quaternion(float(q1[3]), float(q1[0]),
+                                             float(q1[1]), float(q1[2]))
+            q_forearm = wrist_motion.Quaternion(float(q0[3]), float(q0[0]),
+                                                float(q0[1]), float(q0[2]))
+            self.wrist_motion.add_quaternion_frame(
+                float(frame.get("timestamp", time.time())),
+                q_hand, q_forearm, frame.get("counter"))
+        except Exception as exc:                               # noqa: BLE001
+            self.wrist_motion.record_error(exc)
+
+    def wrist_calibrate(self, action):
+        """功能校准动作：neutral / flex / radial / clear。"""
+        try:
+            if action == "neutral":
+                self.wrist_motion.set_neutral()
+                self._save_wrist_calibration()
+                return True, "已记录中立位；请保持掌屈姿势点击「采集掌屈轴」"
+            if action == "flex":
+                ready = self.wrist_motion.capture_flex_axis()
+                self._save_wrist_calibration()
+                if ready:
+                    return True, "已完成轴向标定，可输出掌屈/背伸/桡偏/尺偏角度"
+                return True, "已采集掌屈轴；请保持桡偏姿势点击「采集桡偏轴」"
+            if action == "radial":
+                ready = self.wrist_motion.capture_radial_axis()
+                self._save_wrist_calibration()
+                if ready:
+                    return True, "已完成轴向标定，可输出掌屈/背伸/桡偏/尺偏角度"
+                return True, "已采集桡偏轴；请保持掌屈姿势点击「采集掌屈轴」"
+            if action == "clear":
+                self.wrist_motion.clear_calibration()
+                self._save_wrist_calibration()
+                return True, "已清除腕关节标定"
+            return False, "未知操作：{}".format(action)
+        except Exception as exc:                               # noqa: BLE001
+            return False, str(exc)
+
+    def wrist_bias(self, action):
+        """零偏校准（仅原始双 IMU 数据模式有效；固件四元数帧由固件完成零偏）。"""
+        try:
+            if action == "start":
+                self.wrist_motion.start_bias_calibration()
+                return True, "开始零偏校准：请保持静止约 2~5 秒后点击完成"
+            if action == "finish":
+                bh, bf = self.wrist_motion.finish_bias_calibration()
+                return True, ("零偏校准完成（手 %.2f/%.2f/%.2f dps，前臂 %.2f/%.2f/%.2f dps）"
+                              % (bh.x, bh.y, bh.z, bf.x, bf.y, bf.z))
+            return False, "未知操作：{}".format(action)
+        except Exception as exc:                               # noqa: BLE001
+            return False, str(exc)
+
+    def wrist_add_raw(self, body):
+        """原始双 IMU 样本输入（DATA_PROTOCOL.md JSON 格式）。"""
+        try:
+            def vec(d):
+                if isinstance(d, dict):
+                    return wrist_motion.Vec3(float(d["x"]), float(d["y"]), float(d["z"]))
+                return wrist_motion.Vec3(float(d[0]), float(d[1]), float(d[2]))
+            t = float(body.get("timestamp_s"))
+            hand = body["hand"]
+            forearm = body["forearm"]
+            self.wrist_motion.add_raw_sample(
+                t,
+                vec(hand["accel_mps2"]), vec(hand["gyro_dps"]),
+                vec(forearm["accel_mps2"]), vec(forearm["gyro_dps"]))
+            return True, "ok"
+        except Exception as exc:                               # noqa: BLE001
+            return False, str(exc)
+
     # ---------- 蓝牙连接（手动发起 / 状态推导） ----------
     def _live_bt_status(self):
         """按蓝牙源实时状态推导界面展示信息（不依赖监测循环是否在运行）。"""
@@ -810,6 +918,7 @@ class MonitorEngine:
         try:
             self._bt_queue = queue.Queue()
             self.bt_source = core.BleakWristband(self._bt_queue, side=self.wrist_side)
+            self.bt_source.on_imu_frame = self._on_imu_frame
             self.bt_source.start()
             self._bt_scan_ts = time.time()
             self.bt_status = self._live_bt_status()
@@ -1036,6 +1145,7 @@ class MonitorEngine:
                     self._bt_queue = queue.Queue()
                     self.bt_source = core.BleakWristband(
                         self._bt_queue, side=self.wrist_side)
+                    self.bt_source.on_imu_frame = self._on_imu_frame
                     self.bt_source.start()
                     print("[WristGuard] 蓝牙护腕数据源已启动（佩戴手：{}，后台连接中，"
                           "失败则仅用摄像头）".format(
@@ -1103,6 +1213,8 @@ class MonitorEngine:
 
                 # ---- 硬件连接状态判定（融合之前刷新）：GATT 已连接且 2 秒内有新帧 -> 硬件在线 ----
                 self.bt_status = self._live_bt_status()
+                if self.bt_source is None or not self.bt_status.get("connected"):
+                    self.wrist_motion.mark_disconnected()
                 hw_online = bool(self.bt_source is not None
                                  and self.bt_status.get("connected"))
                 hw_latest = self.bt_latest if hw_online else {}
@@ -1190,6 +1302,10 @@ class MonitorEngine:
                 except Exception:                              # noqa: BLE001
                     pass
                 self.bt_source = None
+            try:
+                self.wrist_motion.mark_disconnected()
+            except Exception:                                  # noqa: BLE001
+                pass
             if camera is not None:
                 try:
                     camera.release()
@@ -1666,6 +1782,34 @@ PAGE = r"""
         </div>
       </div>
       <div class="panel">
+        <h3 class="panel-h">腕关节运动学（双 MPU6050 算法包）</h3>
+        <div class="band-status" id="wm-status">等待传感器数据…</div>
+        <div class="band-hint" id="wm-hint" style="display:block"></div>
+        <div class="cards-row" style="margin-top:12px; margin-bottom:0">
+          <div class="kpi"><div class="k">掌屈</div><div class="v" id="wm-flex">--</div></div>
+          <div class="kpi"><div class="k">背伸</div><div class="v" id="wm-ext">--</div></div>
+          <div class="kpi"><div class="k">桡偏</div><div class="v" id="wm-rad">--</div></div>
+          <div class="kpi"><div class="k">尺偏</div><div class="v" id="wm-uln">--</div></div>
+        </div>
+        <div class="cards-row" style="margin-top:12px; margin-bottom:0">
+          <div class="kpi"><div class="k">屈伸 ROM</div><div class="v" id="wm-rom-flex">--</div></div>
+          <div class="kpi"><div class="k">桡尺 ROM</div><div class="v" id="wm-rom-rad">--</div></div>
+          <div class="kpi"><div class="k">运动速度</div><div class="v" id="wm-speed">--</div></div>
+          <div class="kpi"><div class="k">运动稳定性</div><div class="v" id="wm-stability">--</div></div>
+          <div class="kpi"><div class="k">动作完成率</div><div class="v" id="wm-completion">--</div></div>
+        </div>
+        <div class="band-row" style="margin-top:12px; flex-wrap:wrap; gap:8px">
+          <button class="btn2" style="width:auto; padding:7px 14px" onclick="wristAction('neutral')">记录中立位</button>
+          <button class="btn2" style="width:auto; padding:7px 14px" onclick="wristAction('flex')">采集掌屈轴</button>
+          <button class="btn2" style="width:auto; padding:7px 14px" onclick="wristAction('radial')">采集桡偏轴</button>
+          <button class="btn2" style="width:auto; padding:7px 14px" onclick="wristAction('clear')">清除标定</button>
+        </div>
+        <p class="muted" id="wm-msg" style="margin-top:8px"></p>
+        <p class="muted" id="wm-source" style="margin-top:6px"></p>
+        <p class="muted" id="wm-quality" style="margin-top:4px"></p>
+        <p class="muted" style="margin-top:8px">标定步骤：① 手腕保持中立位点「记录中立位」；② 保持掌屈（向手心弯）姿势点「采集掌屈轴」；③ 保持桡偏（拇指侧）姿势点「采集桡偏轴」。完成标定后才显示掌屈/背伸/桡偏/尺偏角度；未标定前只显示“--”，不把未经验证的欧拉角当临床角度。MPU6050 无磁力计，航向角会漂移；本结果仅用于运动学监测，不构成临床诊断。</p>
+      </div>
+      <div class="panel">
         <h3 class="panel-h">设备信息</h3>
         <table class="tbl"><tbody>
           <tr><th>服务 UUID</th><td>4fafc201-1fb5-459e-8fcc-c5c9c331914b</td></tr>
@@ -2027,6 +2171,7 @@ function applyStatus(st){
       else bh.style.display = 'none';
     }
   }
+  if (st.wrist_motion) renderWristMotion(st.wrist_motion);
   var popupOn = st.exposure_settings ? st.exposure_settings.popup_enabled : true;
   var banner = $('banner');
   if (popupOn && st.last_alert){
@@ -2117,6 +2262,48 @@ function refreshReport(){
       $('rep-text').textContent = d.text_summary.join('\n');
     } else { $('rep-text-wrap').style.display = 'none'; }
   }).catch(function(){});
+}
+function wristAction(action){
+  fetch('/api/wrist/calibrate', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action: action})})
+    .then(function(r){ return r.json(); }).then(function(d){
+      if ($('wm-msg')) $('wm-msg').textContent = (d.ok ? '✓ ' : '⚠ ') + (d.msg || '');
+      if (d.wrist) renderWristMotion(d.wrist);
+    }).catch(function(e){ if ($('wm-msg')) $('wm-msg').textContent = '操作失败：' + e; });
+}
+function renderWristMotion(w){
+  if (!$('wm-status') || !w) return;
+  var online = !!w.sensor_online;
+  $('wm-status').textContent = w.sensor_text || (online ? '传感器在线' : '传感器离线');
+  $('wm-status').className = 'band-status' + (online ? ' ok' : ' warn');
+  var c = w.calibration || {};
+  if ($('wm-hint')) $('wm-hint').textContent = c.hint || '';
+  if ($('wm-source')) $('wm-source').textContent = '姿态来源：' + (w.source_text || '--') + ' · 校准状态：' + (c.ready ? '已标定' : '未标定');
+  function setTxt(id, v){ var e = $(id); if (e) e.textContent = v; }
+  var a = w.angles;
+  if (a){
+    setTxt('wm-flex', a.palmar_flexion_deg.toFixed(1) + '°');
+    setTxt('wm-ext', a.dorsiflexion_deg.toFixed(1) + '°');
+    setTxt('wm-rad', a.radial_deviation_deg.toFixed(1) + '°');
+    setTxt('wm-uln', a.ulnar_deviation_deg.toFixed(1) + '°');
+  } else {
+    setTxt('wm-flex', '--'); setTxt('wm-ext', '--'); setTxt('wm-rad', '--'); setTxt('wm-uln', '--');
+  }
+  var m = w.metrics;
+  if (m && m.flex && m.radial){
+    setTxt('wm-rom-flex', m.flex.rom_deg.toFixed(1) + '°');
+    setTxt('wm-rom-rad', m.radial.rom_deg.toFixed(1) + '°');
+    setTxt('wm-speed', m.flex.mean_abs_angular_velocity_deg_s.toFixed(1) + ' °/s');
+    setTxt('wm-stability', m.flex.angular_velocity_std_dev.toFixed(1) + ' °/s');
+    setTxt('wm-completion', Math.round(m.flex.completion_ratio * 100) + '%（目标 ' + m.target_flex_rom_deg + '°）');
+  } else {
+    ['wm-rom-flex','wm-rom-rad','wm-speed','wm-stability','wm-completion'].forEach(function(id){ setTxt(id, '--'); });
+  }
+  var q = w.quality || {};
+  if ($('wm-quality')){
+    $('wm-quality').textContent = '数据质量：帧 ' + (q.frames_total || 0) + ' · 丢帧 ' + (q.dropped_frames || 0) +
+      ' · 帧率 ' + (q.fps != null ? q.fps : '--') + ' Hz · 数据延迟 ' + (q.stale_ms != null ? Math.round(q.stale_ms) + ' ms' : '--') +
+      (q.error ? ' · 最近异常：' + q.error : '');
+  }
 }
 function refreshBand(d){
   if (!$('band-cam')) return;
@@ -2802,6 +2989,11 @@ class WristGuardHandler(BaseHTTPRequestHandler):
             }})
             return True
 
+        if path == "/api/wrist":
+            self._json({"ok": True,
+                        "wrist": self.server.engine.wrist_motion.snapshot(time.time())})
+            return True
+
         if path == "/api/ai/status":
             # 任何已登录用户可查「是否已配置」，但拿不到任何 Key 内容
             self._json({"ok": True, "configured": apikey_store.has_key()})
@@ -2939,6 +3131,26 @@ class WristGuardHandler(BaseHTTPRequestHandler):
                 st, msg = "service_error", "检测异常：{}".format(e)
             rec = apikey_store.record_test(user, st, msg)
             self._json({"ok": True, "result": rec})
+            return True
+
+        if path == "/api/wrist/calibrate":
+            ok, msg = self.server.engine.wrist_calibrate(
+                (body or {}).get("action") if isinstance(body, dict) else None)
+            self._json({"ok": ok, "msg": msg,
+                        "wrist": self.server.engine.wrist_motion.snapshot(time.time())})
+            return True
+
+        if path == "/api/wrist/bias":
+            ok, msg = self.server.engine.wrist_bias(
+                (body or {}).get("action") if isinstance(body, dict) else None)
+            self._json({"ok": ok, "msg": msg,
+                        "wrist": self.server.engine.wrist_motion.snapshot(time.time())})
+            return True
+
+        if path == "/api/wrist/raw":
+            ok, msg = self.server.engine.wrist_add_raw(body if isinstance(body, dict) else {})
+            self._json({"ok": ok, "msg": msg,
+                        "wrist": self.server.engine.wrist_motion.snapshot(time.time())})
             return True
 
         if path == "/api/ai/chat":

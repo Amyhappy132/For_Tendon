@@ -78,16 +78,12 @@ class BluetoothFrameError(ValueError):
     """字节流明显损坏 / 不同步时抛出，调用方会丢弃该帧。"""
 
 
-def parse_frame(raw: bytes, side: str = WRISTBAND_SIDE) -> Optional[Detection]:
-    """
-    解析一帧蓝牙字节流 -> (side, raw_angle) 或 None。
+def parse_frame_full(raw: bytes, side: str = WRISTBAND_SIDE) -> Optional[dict]:
+    """解析完整帧（v1 56B / v2 64B）→ dict（含 q0/q1 四元数、jointDeg、计数等）。
 
-    参数 side：该帧对应的佩戴侧（画面侧），由调用方按用户选择传入，
-    协议帧本身不带左右手标志。
-
-    返回 None 的情况：长度不符、CRC 校验失败、角度非有限值——
-    调用方会直接忽略 None，不进统计。
+    返回 None：长度不符、CRC 失败、含非有限值。
     首字节不是同步头（明显不同步）时抛 BluetoothFrameError。
+    四元数按协议顺序 (x, y, z, w) 原样返回，调用方转 Quaternion 时注意顺序。
     """
     if len(raw) not in (FRAME_LEN_V1, FRAME_LEN_V2):
         return None
@@ -96,11 +92,34 @@ def parse_frame(raw: bytes, side: str = WRISTBAND_SIDE) -> Optional[Detection]:
     # CRC8：第 1~54 字节之和 mod 256；v1 存在 [55]，v2 存在 [63]
     if (sum(raw[CRC_RANGE]) & 0xFF) != raw[len(raw) - 1]:
         return None
+    q0 = struct.unpack_from("<4f", raw, 1)     # 近端(前臂) x,y,z,w
+    q1 = struct.unpack_from("<4f", raw, 17)    # 远端(手背) x,y,z,w
+    qj = struct.unpack_from("<4f", raw, 33)
     joint_deg = struct.unpack_from("<f", raw, JOINT_DEG_OFF)[0]
-    if not math.isfinite(joint_deg):
+    counter = struct.unpack_from("<H", raw, 53)[0]
+    roll = pitch = 0.0
+    if len(raw) == FRAME_LEN_V2:
+        roll, pitch = struct.unpack_from("<2f", raw, 55)
+    vals = list(q0) + list(q1) + list(qj) + [joint_deg, roll, pitch]
+    if not all(math.isfinite(v) for v in vals):
         return None
-    angle = abs(float(joint_deg) * ANGLE_RAW_SCALE) + ANGLE_RAW_OFFSET
-    return (side, angle)
+    return {
+        "side": side,
+        "q0": q0, "q1": q1, "qJoint": qj,
+        "joint_deg": float(joint_deg),
+        "joint_deg_abs": abs(float(joint_deg) * ANGLE_RAW_SCALE) + ANGLE_RAW_OFFSET,
+        "counter": int(counter),
+        "roll": float(roll), "pitch": float(pitch),
+        "is_v2": len(raw) == FRAME_LEN_V2,
+    }
+
+
+def parse_frame(raw: bytes, side: str = WRISTBAND_SIDE) -> Optional[Detection]:
+    """兼容旧接口：解析为 (side, raw_angle) 或 None。"""
+    f = parse_frame_full(raw, side)
+    if f is None:
+        return None
+    return (side, f["joint_deg_abs"])
 
 
 def fuse_detections(camera: List[Detection],
@@ -189,6 +208,8 @@ class BleakWristband:
         self.state = "idle"
         self.scan_started = None      # 扫描开始时刻（供界面显示进行中）
         self.device_name = None
+        # 可选：完整帧回调（含 q0/q1），供腕关节运动学算法使用
+        self.on_imu_frame = None
 
     # ---- 帧同步：在缓冲里按 0xAA 头 + CRC 校验切出完整帧 ----
     def _extract_frames(self) -> List[bytes]:
@@ -226,12 +247,22 @@ class BleakWristband:
     def _on_data(self, _sender, data: bytes):
         self._buf += data
         for frame in self._extract_frames():
+            now = time.time()
             try:
-                det = parse_frame(frame, self.side)
+                full = parse_frame_full(frame, self.side)
             except BluetoothFrameError:
                 continue
-            if det is not None:
-                self.out_queue.put((det[0], det[1], time.time()))
+            if full is None:
+                continue
+            self.out_queue.put((full["side"], full["joint_deg_abs"], now))
+            cb = self.on_imu_frame
+            if cb is not None:
+                full = dict(full)
+                full["timestamp"] = now
+                try:
+                    cb(full)
+                except Exception:                          # noqa: BLE001
+                    pass
 
     def start(self):
         self.state = "scanning"
