@@ -54,14 +54,17 @@ from mediapipe.tasks.python.core.base_options import BaseOptions
 
 # 蓝牙护腕数据源（与摄像头并行）。bleak 未安装 / 导入失败时自动退化成仅摄像头。
 try:
-    from bluetooth_source import (BleakWristband, merge_detections,
-                                  WRISTBAND_SIDE, BT_FRESH_TTL, BLE_AVAILABLE)
+    from bluetooth_source import (BleakWristband, merge_detections, fuse_detections,
+                                  WRISTBAND_SIDE, BT_FRESH_TTL, BLE_AVAILABLE,
+                                  FUSION_ALPHA_HW)
 except Exception:  # noqa: BLE001
     BleakWristband = None
     merge_detections = None
+    fuse_detections = None
     WRISTBAND_SIDE = "Right"
     BT_FRESH_TTL = 2.0
     BLE_AVAILABLE = False
+    FUSION_ALPHA_HW = 0.8
 
 # ==================== 全局配置（可按需调整） ====================
 CAMERA_INDEX = 0                 # 摄像头编号，笔记本内置摄像头一般为 0
@@ -423,15 +426,30 @@ class HandTracker:
         self.frame_count = 0
         self.risk_samples = {"LOW": 0, "MEDIUM": 0, "HIGH": 0}
 
-    def update(self, raw_angle, now):
-        """
-        用本帧的原始角度更新状态。
+        # ---- 数据来源（摄像头 / 硬件 / 融合） ----
+        self.source = None                    # "camera" | "hardware" | "fusion"
+        self.camera_angle = None              # 本帧摄像头原始角度
+        self.hardware_angle = None            # 本帧硬件（蓝牙护腕）角度
+        self.alpha_hw = None                  # 融合时硬件权重（0~1）
+        self.source_samples = {"camera": 0, "hardware": 0, "fusion": 0}
 
+    def update(self, raw_angle, now, source=None, camera_angle=None,
+               hardware_angle=None, alpha_hw=None):
+        """
+        用本帧的角度（可能是摄像头 / 硬件 / 融合值）更新状态。
+
+        参数 source 等由融合层给出，仅用于记录与展示数据来源；不传时按摄像头处理。
         返回：
             (risk_level, high_elapsed)
             risk_level  : 平滑+迟滞后得到的等级
             high_elapsed: 本次连续高风险的持续秒数（非高风险时为 0.0，仅用于显示）
         """
+        self.source = source or "camera"
+        self.camera_angle = camera_angle
+        self.hardware_angle = hardware_angle
+        self.alpha_hw = alpha_hw
+        if self.source in self.source_samples:
+            self.source_samples[self.source] += 1
         # 累计高风险时长按帧间隔累加，比按帧数推算更准确；
         # 手重新出现时帧间隔可能很大，故上限截断到 0.5 秒，避免虚增
         dt = 0.0 if self.last_seen == 0.0 else min(0.5, max(0.0, now - self.last_seen))
@@ -463,6 +481,10 @@ class HandTracker:
         self.reset_current()
         self.risk = None
         self.angle = None
+        self.source = None
+        self.camera_angle = None
+        self.hardware_angle = None
+        self.alpha_hw = None
         self.smoother.reset()
 
     def risk_ratio_text(self):
@@ -519,13 +541,15 @@ class SessionMonitor:
         return sum(t.high_seconds for t in self.hands.values())
 
     # ---------- 每帧更新 ----------
-    def update(self, detections, now):
+    def update(self, detections, now, fusion_meta=None):
         """
         处理一帧的检测结果。
 
         参数：
-            detections: [(side, raw_angle), ...]，本帧检测到的每只手的画面侧与原始角度
+            detections: [(side, raw_angle), ...]，本帧每只手的画面侧与角度（融合后）
             now: 当前时间戳（秒）
+            fusion_meta: 可选，fuse_detections() 返回的逐手来源信息
+                         {side: {source, camera_angle, hardware_angle, alpha_hw}}
         返回：
             list[(标题, 内容)]：本帧需要触发的桌面提醒
         """
@@ -535,7 +559,12 @@ class SessionMonitor:
         for side, raw_angle in detections:
             tracker = self.tracker(side)
             seen.add(side)
-            tracker.update(raw_angle, now)      # 只更新角度/等级/累计时长，不产生即时预警
+            meta = (fusion_meta or {}).get(side) or {}
+            tracker.update(raw_angle, now,
+                           source=meta.get("source"),
+                           camera_angle=meta.get("camera_angle"),
+                           hardware_angle=meta.get("hardware_angle"),
+                           alpha_hw=meta.get("alpha_hw"))   # 只更新角度/等级/累计时长，不产生即时预警
 
         # 本帧未出现的手：超过宽容期才认为离开画面
         for side, tracker in self.hands.items():
@@ -573,6 +602,7 @@ class SessionMonitor:
             self._csv_writer = csv.writer(self._csv_file)
             self._csv_writer.writerow([
                 "时间", "手（画面侧）", "手腕角度(度)", "风险等级",
+                "数据来源", "摄像头角度(度)", "硬件角度(度)", "融合硬件权重",
                 "累计高风险(秒)", "最长连续高风险(秒)", "会话累计高风险(秒)",
                 "提醒阈值(分钟)", "本帧预警数"])
             self._csv_file.flush()
@@ -589,12 +619,17 @@ class SessionMonitor:
         total = self.total_high_seconds()
         stamp = time.strftime("%H:%M:%S")
         try:
+            src_cn = {"camera": "摄像头", "hardware": "硬件", "fusion": "融合"}
             for side in sorted(self.hands):
                 tracker = self.hands[side]
                 self._csv_writer.writerow([
                     stamp, SIDE_CN[side],
                     "" if tracker.angle is None else round(tracker.angle, 1),
                     tracker.risk or "--",
+                    src_cn.get(tracker.source, "--"),
+                    "" if tracker.camera_angle is None else round(tracker.camera_angle, 1),
+                    "" if tracker.hardware_angle is None else round(tracker.hardware_angle, 1),
+                    "" if tracker.alpha_hw is None else round(tracker.alpha_hw, 2),
                     round(tracker.high_seconds, 1),
                     round(tracker.longest_high, 1),
                     round(total, 1), self.alert_minutes, len(self.events)])
@@ -617,9 +652,11 @@ class SessionMonitor:
         ]
         for side in sorted(self.hands):
             t = self.hands[side]
-            lines.append("  [{}] 有效帧 {} ；累计高风险 {} ；最长连续高风险 {:.1f}s ；占比 {}".format(
+            ss = t.source_samples
+            lines.append("  [{}] 有效帧 {} ；累计高风险 {} ；最长连续高风险 {:.1f}s ；占比 {} ；数据来源 融合{} / 硬件{} / 摄像头{}".format(
                 SIDE_CN[side], t.frame_count, format_seconds(t.high_seconds),
-                t.longest_high, t.risk_ratio_text()))
+                t.longest_high, t.risk_ratio_text(),
+                ss.get("fusion", 0), ss.get("hardware", 0), ss.get("camera", 0)))
         return lines
 
 
@@ -668,7 +705,9 @@ def build_hud_lines(monitor, now):
             lines.append(("{}   --         no hand".format(name), (150, 150, 150)))
             continue
         risk = tracker.risk or "--"
-        text = "{}   {:5.1f} deg   {}".format(name, tracker.angle, risk)
+        tag = {"fusion": " [FUS]", "hardware": " [HW]", "camera": " [CAM]"}.get(
+            getattr(tracker, "source", None), "")
+        text = "{}   {:5.1f} deg   {}{}".format(name, tracker.angle, risk, tag)
         lines.append((text, RISK_COLORS.get(risk, (200, 200, 200))))
 
     # 累计高风险时长 / 阈值（10 / 20 / 30 分钟可选）
@@ -897,18 +936,22 @@ def main(wrist_side="Right"):
             detections = [(side_of(lm), calculate_wrist_angle(lm))
                           for lm in result.hand_landmarks]
 
-            # 合并蓝牙护腕数据：护腕侧以蓝牙角度为准，另一只手仍用视觉角度
-            if bt_source is not None and merge_detections is not None:
+            # 融合硬件（蓝牙护腕）与摄像头角度：硬件在线时加权融合，未连接/失联回退纯摄像头
+            fusion_meta = None
+            if bt_source is not None and fuse_detections is not None:
                 while not bt_queue.empty():
                     b_side, b_angle, b_ts = bt_queue.get_nowait()
                     bt_latest[b_side] = (b_angle, b_ts)
                 # 丢弃过期的蓝牙读数（失联侧交回摄像头 / 标记离开）
                 bt_latest = {s: v for s, v in bt_latest.items()
                              if now - v[1] <= BT_FRESH_TTL}
-                detections = merge_detections(detections, bt_latest, now, BT_FRESH_TTL)
+                # 只有 GATT 真连上时才把硬件读数并入融合
+                hw_latest = bt_latest if getattr(bt_source, "connected", False) else {}
+                detections, fusion_meta = fuse_detections(
+                    detections, hw_latest, now, BT_FRESH_TTL, FUSION_ALPHA_HW)
 
             # 更新监测状态并触发提醒
-            for title, message in monitor.update(detections, now):
+            for title, message in monitor.update(detections, now, fusion_meta):
                 notify(title, message)
 
             # 叠加显示

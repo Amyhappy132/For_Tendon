@@ -193,6 +193,11 @@ class MonitorEngine:
             "state": "idle", "hint": "", "scanning": False, "device": None,
         }
         self._bt_scan_ts = 0.0       # 最近一次发起扫描的时刻
+        # 融合状态（每次监测循环刷新，供 /api/status、叠加层与前端展示）
+        self.fusion_info = {
+            "enabled": False, "mode": "camera", "alpha_hw": 0.0,
+            "label": "仅摄像头（硬件未连接/无有效帧）", "sides": {},
+        }
 
         self._abort = False
 
@@ -369,6 +374,7 @@ class MonitorEngine:
             "error": self.error,
             "summary": self.last_summary,
             "bt": self._live_bt_status(),
+            "fusion": dict(self.fusion_info),
             "alarm_level": self.alarm_level,
             "version": "1.0",
         }
@@ -389,6 +395,12 @@ class MonitorEngine:
             info["hands"][core.SIDE_CN[side]] = {
                 "angle": None if tracker.angle is None else round(tracker.angle, 1),
                 "risk": tracker.risk,
+                "source": getattr(tracker, "source", None),
+                "camera_angle": (None if getattr(tracker, "camera_angle", None) is None
+                                 else round(tracker.camera_angle, 1)),
+                "hardware_angle": (None if getattr(tracker, "hardware_angle", None) is None
+                                   else round(tracker.hardware_angle, 1)),
+                "alpha_hw": getattr(tracker, "alpha_hw", None),
             }
         # 从后往前找最近一次休息提醒与风险预警（不能只看最后一条）
         for t, kind, text in reversed(events_copy):
@@ -722,7 +734,7 @@ class MonitorEngine:
             text = "本机无蓝牙支持"
             hint = "当前环境未安装蓝牙库（bleak），系统将仅使用摄像头。"
         elif connected:
-            text = ("已连接·{}手".format("右" if self.wrist_side == "Right" else "左")
+            text = ("已连接·{}手·融合中".format("右" if self.wrist_side == "Right" else "左")
                     if fresh else "已连接·暂无数据")
         elif state == "scanning":
             text = "正在搜索护腕…"
@@ -738,7 +750,52 @@ class MonitorEngine:
             text = "未连接"
         return {"available": avail, "connected": connected, "side": self.wrist_side,
                 "fresh": fresh, "text": text, "state": state, "hint": hint,
-                "scanning": (state == "scanning"), "device": device}
+                "scanning": (state == "scanning"), "device": device,
+                "fusion_active": bool(connected and fresh)}
+
+    # ---------- 融合状态 ----------
+    def _reset_fusion_info(self):
+        self.fusion_info = {
+            "enabled": False, "mode": "camera", "alpha_hw": 0.0,
+            "label": "仅摄像头（硬件未连接/无有效帧）", "sides": {},
+        }
+
+    def _update_fusion_info(self, fusion_meta):
+        """根据本帧 fuse_detections() 的 meta 刷新融合状态（供状态接口/叠加层/前端）。"""
+        sides = {}
+        for side, m in (fusion_meta or {}).items():
+            cam = m.get("camera_angle")
+            hw = m.get("hardware_angle")
+            sides[side] = {
+                "source": m.get("source"),
+                "camera_angle": None if cam is None else round(cam, 1),
+                "hardware_angle": None if hw is None else round(hw, 1),
+                "alpha_hw": round(float(m.get("alpha_hw") or 0.0), 2),
+            }
+        has_fusion = any(v["source"] == "fusion" for v in sides.values())
+        has_hw_only = any(v["source"] == "hardware" for v in sides.values())
+        alpha = core.FUSION_ALPHA_HW
+        if has_fusion:
+            mode = "fusion"
+            label = "融合中（硬件 {}% + 摄像头 {}%）".format(
+                int(round(alpha * 100)), int(round((1.0 - alpha) * 100)))
+            enabled = True
+            alpha_hw = alpha
+        elif has_hw_only:
+            mode = "hardware"
+            label = "硬件在线（摄像头未见佩戴手，采用硬件角度）"
+            enabled = True
+            alpha_hw = 1.0
+        else:
+            mode = "camera"
+            label = "仅摄像头（硬件未连接/无有效帧，已回退）"
+            enabled = False
+            alpha_hw = 0.0
+        self.fusion_info = {
+            "enabled": enabled, "mode": mode,
+            "alpha_hw": round(float(alpha_hw), 2),
+            "label": label, "sides": sides,
+        }
 
     def bt_connect(self):
         """手动发起蓝牙连接 / 重新搜索（界面按钮触发）。"""
@@ -760,41 +817,47 @@ class MonitorEngine:
         except Exception as exc:                               # noqa: BLE001
             return False, "发起蓝牙连接失败：{}".format(exc)
 
-    # ---------- 双源统计报告（摄像头 + 蓝牙护腕） ----------
-    def _new_report(self):
-        """初始化一份空的双源统计累计结构。"""
-        hand = lambda: {
-            "seconds": 0.0, "camera_seconds": 0.0, "ble_seconds": 0.0,
-            "camera_samples": 0, "ble_samples": 0,
+    # ---------- 多源统计报告（摄像头 / 硬件 / 融合） ----------
+    @staticmethod
+    def _blank_hand_report():
+        """一份空的手部统计结构：camera(纯摄像头) / ble(纯硬件) / fusion(融合)。"""
+        return {
+            "seconds": 0.0,
+            "camera_seconds": 0.0, "ble_seconds": 0.0, "fusion_seconds": 0.0,
+            "camera_samples": 0, "ble_samples": 0, "fusion_samples": 0,
             "camera_high_seconds": 0.0, "ble_high_seconds": 0.0,
+            "fusion_high_seconds": 0.0,
             "angle_sum": 0.0, "angle_n": 0, "angle_max": 0.0,
             "low_seconds": 0.0, "med_seconds": 0.0, "high_seconds": 0.0,
         }
-        return {"overall": hand(), "hands": {}}
 
-    def _accumulate_report(self, detections, now, dt):
-        """逐帧累计双源统计：判断每帧角度来自摄像头还是蓝牙护腕，dt 加权累计。"""
+    def _new_report(self):
+        return {"overall": self._blank_hand_report(), "hands": {}}
+
+    def _accumulate_report(self, detections, now, dt, fusion_meta=None):
+        """逐帧按数据来源累计：camera 纯摄像头 / ble 纯硬件 / fusion 硬件+摄像头加权融合。"""
         monitor = self.monitor
         if monitor is None:
             return
+        src_key = {"camera": "camera", "hardware": "ble", "fusion": "fusion"}
+        ov = self._report["overall"]
         for side, angle in detections:
-            fresh_ble = (side in self.bt_latest
-                         and (now - self.bt_latest[side][1]) <= core.BT_FRESH_TTL)
-            src = "ble" if fresh_ble else "camera"
-            rec = self._report["hands"].setdefault(side, {
-                "seconds": 0.0, "camera_seconds": 0.0, "ble_seconds": 0.0,
-                "camera_samples": 0, "ble_samples": 0,
-                "camera_high_seconds": 0.0, "ble_high_seconds": 0.0,
-                "angle_sum": 0.0, "angle_n": 0, "angle_max": 0.0,
-                "low_seconds": 0.0, "med_seconds": 0.0, "high_seconds": 0.0,
-            })
+            meta = (fusion_meta or {}).get(side) or {}
+            src = src_key.get(meta.get("source"), "camera")
+            rec = self._report["hands"].get(side)
+            if rec is None:
+                rec = self._blank_hand_report()
+                self._report["hands"][side] = rec
+            tracker = monitor.hands.get(side)
+            risk = tracker.risk if tracker is not None else None
+
             rec["seconds"] += dt
             rec[src + "_seconds"] += dt
             rec[src + "_samples"] += 1
+            rec["angle_sum"] += angle
+            rec["angle_n"] += 1
             if angle > rec["angle_max"]:
                 rec["angle_max"] = angle
-            tracker = monitor.hands.get(side)
-            risk = tracker.risk if tracker is not None else None
             if risk == "HIGH":
                 rec["high_seconds"] += dt
                 rec[src + "_high_seconds"] += dt
@@ -802,7 +865,7 @@ class MonitorEngine:
                 rec["med_seconds"] += dt
             else:
                 rec["low_seconds"] += dt
-            ov = self._report["overall"]
+
             ov["seconds"] += dt
             ov[src + "_seconds"] += dt
             ov[src + "_samples"] += 1
@@ -814,7 +877,7 @@ class MonitorEngine:
                 ov[src + "_high_seconds"] += dt
 
     def get_report(self):
-        """组装 /api/report：整合摄像头与蓝牙护腕两类数据源的统计与报表。"""
+        """组装 /api/report：整合摄像头 / 纯硬件 / 融合三类来源的统计与报表。"""
         with self._lock:
             monitor = self.monitor
         running = self.running
@@ -823,6 +886,7 @@ class MonitorEngine:
         tot = ov["seconds"] or 0.0
         camera_pct = (ov["camera_seconds"] / tot * 100.0) if tot else 0.0
         ble_pct = (ov["ble_seconds"] / tot * 100.0) if tot else 0.0
+        fusion_pct = (ov["fusion_seconds"] / tot * 100.0) if tot else 0.0
         avg_all = (ov["angle_sum"] / ov["angle_n"]) if ov["angle_n"] else None
         hands_out = {}
         total_high = 0.0
@@ -835,15 +899,20 @@ class MonitorEngine:
                 "max_angle": round(rec["angle_max"], 1) if rec["angle_n"] else None,
                 "camera_seconds": round(rec["camera_seconds"], 1),
                 "ble_seconds": round(rec["ble_seconds"], 1),
+                "fusion_seconds": round(rec["fusion_seconds"], 1),
                 "camera_high_seconds": round(rec["camera_high_seconds"], 1),
                 "ble_high_seconds": round(rec["ble_high_seconds"], 1),
+                "fusion_high_seconds": round(rec["fusion_high_seconds"], 1),
                 "low_seconds": round(rec["low_seconds"], 1),
                 "med_seconds": round(rec["med_seconds"], 1),
                 "high_seconds": round(rec["high_seconds"], 1),
-                "samples": rec["camera_samples"] + rec["ble_samples"],
+                "samples": (rec["camera_samples"] + rec["ble_samples"]
+                            + rec["fusion_samples"]),
+                "fusion_samples": rec["fusion_samples"],
                 "current_angle": (round(tracker.angle, 1)
-                                 if tracker and tracker.angle is not None else None),
+                                  if tracker and tracker.angle is not None else None),
                 "current_risk": (tracker.risk if tracker else None),
+                "current_source": (getattr(tracker, "source", None) if tracker else None),
             }
         return {
             "running": running,
@@ -853,21 +922,27 @@ class MonitorEngine:
             "sources": {
                 "camera_seconds": round(ov["camera_seconds"], 1),
                 "ble_seconds": round(ov["ble_seconds"], 1),
+                "fusion_seconds": round(ov["fusion_seconds"], 1),
                 "total_seconds": round(ov["seconds"], 1),
                 "camera_samples": ov["camera_samples"],
                 "ble_samples": ov["ble_samples"],
+                "fusion_samples": ov["fusion_samples"],
                 "camera_high_seconds": round(ov["camera_high_seconds"], 1),
                 "ble_high_seconds": round(ov["ble_high_seconds"], 1),
+                "fusion_high_seconds": round(ov["fusion_high_seconds"], 1),
                 "camera_pct": round(camera_pct, 1),
                 "ble_pct": round(ble_pct, 1),
+                "fusion_pct": round(fusion_pct, 1),
                 "avg_angle": round(avg_all, 1) if avg_all is not None else None,
             },
             "hands": hands_out,
             "bt": self.bt_status,
+            "fusion": dict(self.fusion_info),
             "integration_note": (
-                "本报告整合两类数据源：① 桌面摄像头（MediaPipe 手部 21 关键点推算腕部角度）；"
-                "② 蓝牙护腕（关节角度传感器，佩戴侧优先采用其读数，失联自动回退摄像头）。"
-                "两者统一汇总、统一风险分级与可视化。"
+                "本报告整合三类来源：① 桌面摄像头（MediaPipe 手部 21 关键点推算腕部角度，"
+                "始终作为基础与回退源）；② 蓝牙护腕（ESP32-C3 双 MPU6050 硬件姿态，独立使用）；"
+                "③ 硬件+摄像头融合（硬件在线时 fused = α·硬件 + (1-α)·摄像头，α=0.8；"
+                "硬件断开或超过 2 秒无有效帧时自动回退为纯摄像头）。三者统一汇总、统一风险分级。"
             ),
             "text_summary": self.last_summary if not running else [],
             "last_session_seconds": round(self.last_session_seconds, 1),
@@ -940,6 +1015,7 @@ class MonitorEngine:
             monitor.open_log()
             self.monitor = monitor
             self._report = self._new_report()
+            self._reset_fusion_info()
             self._cont_high = 0.0
             self._last_high_ts = 0.0
             self._sample_buf = []
@@ -1012,23 +1088,40 @@ class MonitorEngine:
                     mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame),
                     int(now * 1000))
 
-                detections = [(core.side_of(lm), core.calculate_wrist_angle(lm))
-                              for lm in result.hand_landmarks]
+                camera_dets = [(core.side_of(lm), core.calculate_wrist_angle(lm))
+                               for lm in result.hand_landmarks]
 
-                # ---- 合并蓝牙护腕读数：佩戴侧以蓝牙角度为准，超 TTL 失联交回摄像头 ----
+                # ---- 读取硬件（蓝牙护腕）帧：只保留 TTL 内的新鲜读数 ----
                 if self.bt_source is not None and self._bt_queue is not None:
                     while not self._bt_queue.empty():
                         b_side, b_angle, b_ts = self._bt_queue.get_nowait()
                         self.bt_latest[b_side] = (b_angle, b_ts)
                     self.bt_latest = {s: v for s, v in self.bt_latest.items()
                                       if now - v[1] <= core.BT_FRESH_TTL}
-                    detections = core.merge_detections(
-                        detections, self.bt_latest, now, core.BT_FRESH_TTL)
+                else:
+                    self.bt_latest = {}
 
-                # ---- 蓝牙连接状态（状态机驱动：加载动画 / 明确反馈） ----
+                # ---- 硬件连接状态判定（融合之前刷新）：GATT 已连接且 2 秒内有新帧 -> 硬件在线 ----
                 self.bt_status = self._live_bt_status()
+                hw_online = bool(self.bt_source is not None
+                                 and self.bt_status.get("connected"))
+                hw_latest = self.bt_latest if hw_online else {}
 
-                for _title, message in monitor.update(detections, now):
+                # ---- 数据融合：在线 -> 加权融合(0.8/0.2) 或纯硬件；未连接 -> 回退纯摄像头 ----
+                if core.fuse_detections is not None:
+                    detections, fusion_meta = core.fuse_detections(
+                        camera_dets, hw_latest, now,
+                        core.BT_FRESH_TTL, core.FUSION_ALPHA_HW)
+                else:
+                    detections = camera_dets
+                    fusion_meta = {
+                        s: {"source": "camera", "camera_angle": a,
+                            "hardware_angle": None, "alpha_hw": 0.0}
+                        for s, a in camera_dets
+                    }
+                self._update_fusion_info(fusion_meta)
+
+                for _title, message in monitor.update(detections, now, fusion_meta):
                     self._on_alert(message)
                     print("[WristGuard] 提醒：{}".format(message))
 
@@ -1048,9 +1141,9 @@ class MonitorEngine:
                     for side, tr in monitor.hands.items():
                         if getattr(tr, "angle", None) is None:
                             continue
-                        src = "camera"
-                        if side == self.wrist_side and side in self.bt_latest:
-                            src = "ble"
+                        meta = (fusion_meta or {}).get(side) or {}
+                        src = {"camera": "camera", "hardware": "ble",
+                               "fusion": "fusion"}.get(meta.get("source"), "camera")
                         self._sample_buf.append({
                             "id": uuid.uuid4().hex, "ts": now, "hand": side,
                             "angle": round(float(tr.angle), 1),
@@ -1063,8 +1156,8 @@ class MonitorEngine:
                         except Exception:                  # noqa: BLE001
                             pass
 
-                # ---- 双源统计累计（摄像头 + 蓝牙护腕） ----
-                self._accumulate_report(detections, now, dt)
+                # ---- 多源统计累计（纯摄像头 / 纯硬件 / 融合） ----
+                self._accumulate_report(detections, now, dt, fusion_meta)
 
                 # ---- 三档报警：按连续高风险时长分档 ----
                 self._evaluate_alarm(now)
@@ -1150,8 +1243,10 @@ class MonitorEngine:
             x = int(landmarks[core.WRIST].x * w)
             y = int(landmarks[core.WRIST].y * h)
             if tracker is not None and tracker.angle is not None:
-                label = "{} {:.1f} {}".format(core.SIDE_SHORT[side], tracker.angle,
-                                              tracker.risk or "")
+                src_tag = {"fusion": " [FUS]", "hardware": " [HW]",
+                           "camera": " [CAM]"}.get(getattr(tracker, "source", None), "")
+                label = "{} {:.1f} {}{}".format(core.SIDE_SHORT[side], tracker.angle,
+                                                tracker.risk or "", src_tag)
                 core.put_text(frame, label, (x - 40, y + 30),
                               core.RISK_COLORS.get(tracker.risk, (200, 200, 200)),
                               scale=0.6, thickness=2)
@@ -1166,8 +1261,10 @@ class MonitorEngine:
                                   (150, 150, 150)))
             else:
                 risk = tracker.risk or "--"
-                hud_lines.append(("{}   {:5.1f} deg   {}".format(
-                    name, tracker.angle, risk),
+                tag = {"fusion": " [FUS]", "hardware": " [HW]",
+                       "camera": " [CAM]"}.get(getattr(tracker, "source", None), "")
+                hud_lines.append(("{}   {:5.1f} deg   {}{}".format(
+                    name, tracker.angle, risk, tag),
                     core.RISK_COLORS.get(risk, (200, 200, 200))))
         hud_lines.append(("Cumulative high-risk: {} / {:02.0f}:00 min".format(
             core.format_seconds(self.monitor.total_high_seconds()),
@@ -1188,11 +1285,14 @@ class MonitorEngine:
         h = frame.shape[0]
         core.draw_panel(frame, 0, h - 34, frame.shape[1], h, alpha=0.5)
         bt_txt = self.bt_status.get("text", "")
+        fus_txt = {"fusion": "FUSION", "hardware": "HW-ONLY",
+                   "camera": "CAMERA"}.get(self.fusion_info.get("mode"), "CAMERA")
         core.put_text(
             frame,
-            "WristGuard  |  FPS {:>4.1f}  |  session {}  |  BT: {}  |  rest alert at {} min".format(
+            "WristGuard  |  FPS {:>4.1f}  |  session {}  |  SRC: {}  |  BT: {}  |  rest alert at {} min".format(
                 self._fps,
                 core.format_seconds(now - self.monitor.start_time),
+                fus_txt,
                 bt_txt,
                 int(self.monitor.alert_minutes)),
             (10, h - 12), (235, 235, 235), scale=0.5, thickness=1)
@@ -1438,7 +1538,7 @@ PAGE = r"""
     <!-- ============ 实时监测 ============ -->
     <section id="view-monitor" class="view active">
       <h2 class="page-title">实时监测</h2>
-      <p class="page-sub">摄像头手部姿态识别 + 蓝牙护腕同步，实时腕角与风险分级</p>
+      <p class="page-sub">摄像头手部姿态识别 + 蓝牙护腕融合，实时腕角与风险分级</p>
       <div class="warn-banner" id="warn-banner" style="display:none"></div>
       <div id="monitor-panel">
         <div class="video-card">
@@ -1503,14 +1603,14 @@ PAGE = r"""
     <!-- ============ 数据统计报告 ============ -->
     <section id="view-report" class="view">
       <h2 class="page-title">数据统计报告</h2>
-      <p class="page-sub">整合桌面摄像头视觉数据与蓝牙护腕传感器数据，统一汇总、分析与可视化</p>
+      <p class="page-sub">摄像头 + 硬件（蓝牙护腕）融合，硬件在线自动启用融合，断连自动回退纯摄像头</p>
       <div class="info-banner" id="rep-note"></div>
       <div class="cards-row">
         <div class="kpi"><div class="k">监测总时长</div><div class="v" id="rep-total">--</div></div>
         <div class="kpi"><div class="k">累计高危时长</div><div class="v warn" id="rep-high">--</div></div>
         <div class="kpi"><div class="k">休息提醒次数</div><div class="v" id="rep-count">--</div></div>
-        <div class="kpi"><div class="k">摄像头贡献占比</div><div class="v" id="rep-cam">--</div></div>
-        <div class="kpi"><div class="k">手环贡献占比</div><div class="v" id="rep-ble">--</div></div>
+        <div class="kpi"><div class="k">摄像头独立占比</div><div class="v" id="rep-cam">--</div></div>
+        <div class="kpi"><div class="k">硬件参与占比（含融合）</div><div class="v" id="rep-ble">--</div></div>
         <div class="kpi"><div class="k">整体平均腕角</div><div class="v" id="rep-avg">--</div></div>
       </div>
       <div class="grid-2">
@@ -1536,7 +1636,7 @@ PAGE = r"""
       </div>
       <div class="panel">
         <h3 class="panel-h">数据整合说明</h3>
-        <p class="muted">佩戴侧（右手 / 左手）优先采用蓝牙护腕的关节角度读数；当手环失联超过 2 秒，自动回退到摄像头推算角度，保证监测连续性。两类数据源在统计与报表中分别标注、统一汇总，既保留各自精度优势，又提供整体视角。</p>
+        <p class="muted">融合方式：当硬件（蓝牙护腕，ESP32-C3 双 MPU6050）已连接且持续上报时自动启用融合，佩戴侧角度取加权融合值 <b>fused = 0.8 × 硬件角度 + 0.2 × 摄像头角度</b>（摄像头看不到该手时直接取硬件角度）；硬件断开或超过 2 秒没有有效帧时自动回退为<b>纯摄像头</b>角度，无需手动切换。所有结果会标注来源：画面标签与 HUD 显示 <b>[FUS] 融合 / [HW] 纯硬件 / [CAM] 纯摄像头</b>，报告、CSV 与业务库样本也分别记录来源。</p>
       </div>
     </section>
 
@@ -1561,7 +1661,7 @@ PAGE = r"""
         </div>
         <div class="cards-row" style="margin-top:16px; margin-bottom:0">
           <div class="kpi"><div class="k">本次摄像头贡献</div><div class="v" id="band-cam">0s</div></div>
-          <div class="kpi"><div class="k">本次手环贡献</div><div class="v" id="band-ble">0s</div></div>
+          <div class="kpi"><div class="k">本次硬件贡献（含融合）</div><div class="v" id="band-ble">0s</div></div>
           <div class="kpi"><div class="k">连接状态</div><div class="v" id="band-state2">--</div></div>
         </div>
       </div>
@@ -1884,7 +1984,8 @@ function applyStatus(st){
     var el = $(sides[name]), h = st.hands[name];
     if (h && h.angle !== null){
       var map = {LOW:'低风险', MEDIUM:'中风险', HIGH:'高风险'};
-      el.textContent = h.angle.toFixed(1) + '° ' + (map[h.risk] || '--');
+      var srcMap = {fusion:'融合', hardware:'硬件', camera:'摄像头'};
+      el.textContent = h.angle.toFixed(1) + '° ' + (map[h.risk] || '--') + (h.source ? ' · ' + (srcMap[h.source] || h.source) : '');
       el.className = 'risk-chip ' + (h.risk || 'NONE');
     } else if (h){ el.textContent = '未检测'; el.className = 'risk-chip NONE'; }
   }
@@ -1979,18 +2080,22 @@ function refreshReport(){
     $('rep-high').textContent = fmt(d.total_high_seconds);
     $('rep-count').textContent = d.rest_alert_count;
     var s = d.sources;
+    var hwPct = ((s.ble_pct || 0) + (s.fusion_pct || 0)).toFixed(1);
     $('rep-cam').textContent = s.camera_pct + '%';
-    $('rep-ble').textContent = s.ble_pct + '%';
+    $('rep-ble').textContent = hwPct + '%';
     $('rep-avg').textContent = s.avg_angle != null ? s.avg_angle + '°' : '--';
     drawDonut($('rep-donut'), [
       {value: s.camera_seconds, color: '#185fa5'},
+      {value: s.fusion_seconds, color: '#e08a1e'},
       {value: s.ble_seconds, color: '#0f9d8a'}
     ]);
     $('rep-legend').innerHTML = legendHTML('桌面摄像头', s.camera_seconds + 's (' + s.camera_pct + '%)', '#185fa5')
-      + legendHTML('蓝牙护腕', s.ble_seconds + 's (' + s.ble_pct + '%)', '#0f9d8a');
+      + legendHTML('硬件+摄像头融合', s.fusion_seconds + 's (' + s.fusion_pct + '%)', '#e08a1e')
+      + legendHTML('蓝牙护腕（纯硬件）', s.ble_seconds + 's (' + s.ble_pct + '%)', '#0f9d8a');
     var tb = $('rep-src-tbl').querySelector('tbody'); tb.innerHTML = '';
-    tb.innerHTML += '<tr><td>桌面摄像头（视觉）</td><td>' + fmt(s.camera_seconds) + '</td><td>' + s.camera_samples + '</td><td>—</td><td>' + fmt(s.camera_high_seconds) + '</td></tr>';
-    tb.innerHTML += '<tr><td>蓝牙护腕（传感器）</td><td>' + fmt(s.ble_seconds) + '</td><td>' + s.ble_samples + '</td><td>—</td><td>' + fmt(s.ble_high_seconds) + '</td></tr>';
+    tb.innerHTML += '<tr><td>桌面摄像头（纯视觉 / 回退）</td><td>' + fmt(s.camera_seconds) + '</td><td>' + s.camera_samples + '</td><td>—</td><td>' + fmt(s.camera_high_seconds) + '</td></tr>';
+    tb.innerHTML += '<tr><td>硬件+摄像头融合（α=0.8）</td><td>' + fmt(s.fusion_seconds) + '</td><td>' + s.fusion_samples + '</td><td>—</td><td>' + fmt(s.fusion_high_seconds) + '</td></tr>';
+    tb.innerHTML += '<tr><td>蓝牙护腕（纯硬件）</td><td>' + fmt(s.ble_seconds) + '</td><td>' + s.ble_samples + '</td><td>—</td><td>' + fmt(s.ble_high_seconds) + '</td></tr>';
     var box = $('rep-hands'); box.innerHTML = '';
     var keys = Object.keys(d.hands);
     if (!keys.length){ box.innerHTML = '<p class="muted">暂无双手数据，请先在「实时监测」中开始监测。</p>'; }
@@ -2004,7 +2109,7 @@ function refreshReport(){
         + '<div class="hb-sub">平均 ' + (h.avg_angle != null ? h.avg_angle + '°' : '--') + ' · 最大 ' + (h.max_angle != null ? h.max_angle + '°' : '--') + ' · 样本 ' + h.samples + '</div>'
         + '<div class="bar"><span style="width:' + lw + '%;background:#0f6e56"></span><span style="width:' + mw + '%;background:#8a5a00"></span><span style="width:' + hw + '%;background:#a32d2d"></span></div>'
         + '<div class="hb-legend">低 ' + fmt(h.low_seconds) + ' · 中 ' + fmt(h.med_seconds) + ' · 高 ' + fmt(h.high_seconds) + '</div>'
-        + '<div class="hb-src">摄像头 ' + fmt(h.camera_seconds) + 's · 手环 ' + fmt(h.ble_seconds) + 's</div>'
+        + '<div class="hb-src">摄像头 ' + fmt(h.camera_seconds) + 's · 融合 ' + fmt(h.fusion_seconds) + 's · 纯硬件 ' + fmt(h.ble_seconds) + 's</div>'
         + '</div>';
     }
     if (d.text_summary && d.text_summary.length){
@@ -2016,7 +2121,7 @@ function refreshReport(){
 function refreshBand(d){
   if (!$('band-cam')) return;
   $('band-cam').textContent = fmt(d.sources.camera_seconds);
-  $('band-ble').textContent = fmt(d.sources.ble_seconds);
+  $('band-ble').textContent = fmt((d.sources.ble_seconds || 0) + (d.sources.fusion_seconds || 0));
 }
 function refreshBandOnce(){ fetch('/api/report').then(function(r){return r.json();}).then(refreshBand).catch(function(){}); }
 function pollDetail(){
