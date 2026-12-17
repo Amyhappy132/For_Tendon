@@ -271,8 +271,11 @@ public final class BackendClient {
             URL url = new URL(baseUrl(context) + path);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod(method);
-            conn.setConnectTimeout(TIMEOUT_CONNECT);
-            conn.setReadTimeout(TIMEOUT_READ);
+            // AI 建议/问答走远端模型（1.ariseserver.lol 上的推理模型）可能耗时数十秒，
+            // 与普通资料接口分开超时；否则首页/咨询会在模型返回前就判定失败。
+            boolean ai = path != null && path.startsWith("/api/ai/");
+            conn.setConnectTimeout(ai ? 8000 : TIMEOUT_CONNECT);
+            conn.setReadTimeout(ai ? 180000 : TIMEOUT_READ);
             conn.setRequestProperty("Accept", "application/json");
             if (token != null && !token.isEmpty()) {
                 conn.setRequestProperty("Authorization", "Bearer " + token);

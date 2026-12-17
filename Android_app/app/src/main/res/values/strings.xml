@@ -338,6 +338,9 @@
     <string name="homev2_advice_high">高负荷时段集中，建议冷敷 15 分钟并减少持续屈曲动作。</string>
     <string name="homev2_advice_over">过度屈曲累计较长，请立即停止用力动作，必要时佩戴支具。</string>
     <string name="homev2_advice_detail_fmt">已记录 %1$s，其中高负荷 %2$s，平均 %3$.0f°</string>
+    <string name="home_advice_tag_ai">AI 生成</string>
+    <string name="home_advice_tag_local">本地建议</string>
+    <string name="home_advice_tag_thinking">AI 思考中</string>
     <string name="homev2_conn_online">装置在线 · 实时接收</string>
     <string name="homev2_conn_offline">未连接装置</string>
     <string name="homev2_conn_stalled">已连接 · 数据中断</string>

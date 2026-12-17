@@ -2,6 +2,8 @@ package com.example.tendonai.fragment;
 
 import android.content.res.ColorStateList;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -12,10 +14,13 @@ import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
 import com.example.tendonai.R;
+import com.example.tendonai.data.HomeAiAdvice;
 import com.example.tendonai.data.Metrics;
 import com.example.tendonai.data.MetricsStore;
 import com.google.android.material.progressindicator.CircularProgressIndicator;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.Locale;
 
 /**
@@ -46,7 +51,36 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
     private TextView tvLoadHint;
     private TextView tvAdvice0;
     private TextView tvAdvice1;
+    private TextView tvAdviceTag;
     private ProgressBar barLoad;
+
+    // ---- 今日建议：远端模型（1.ariseserver.lol）生成 + 本地规则建议兜底 ----
+    /** 远端模型回复是推理模型，可能十几秒；同一天同一指标签名只请求一次，失败 60 秒后再试。 */
+    private static final long AI_MIN_INTERVAL_MS = 45_000L;
+    private static final long AI_RETRY_MS = 60_000L;
+    private static final String[] THINK_DOTS = {"", ".", "..", "..."};
+    private final Handler adviceHandler = new Handler(Looper.getMainLooper());
+    private int tagPhase = 0;
+    /** 当前展示/缓存的 AI 建议；null 表示还在用本地规则建议。 */
+    private String aiAdviceText;
+    private String aiAdviceSig = "";
+    private String adviceDay = "";
+    private String localAdvice;
+    private String latestSig = "";
+    private boolean advicePending;
+    private String advicePendingSig = "";
+    private long adviceLastReqAt;
+    private long adviceFailAt;
+    private String adviceFailSig = "";
+    private final Runnable tagTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!advicePending || tvAdviceTag == null) return;
+            tagPhase = (tagPhase + 1) % THINK_DOTS.length;
+            tvAdviceTag.setText(getString(R.string.home_advice_tag_thinking) + THINK_DOTS[tagPhase]);
+            adviceHandler.postDelayed(this, 450L);
+        }
+    };
 
     private View dotPosture;
     private TextView tvPostureVerdict;
@@ -79,6 +113,7 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
         tvLoadHint = view.findViewById(R.id.tvLoadHint);
         tvAdvice0 = view.findViewById(R.id.tvAdvice0);
         tvAdvice1 = view.findViewById(R.id.tvAdvice1);
+        tvAdviceTag = view.findViewById(R.id.tvAdviceTag);
         barLoad = view.findViewById(R.id.barLoad);
 
         dotPosture = view.findViewById(R.id.dotPosture);
@@ -127,6 +162,13 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
     public void onStop() {
         super.onStop();
         if (store != null) store.removeObserver(this);
+    }
+
+    @Override
+    public void onDestroyView() {
+        adviceHandler.removeCallbacks(tagTask);
+        advicePending = false;
+        super.onDestroyView();
     }
 
     // ============================================================
@@ -230,20 +272,113 @@ public class HomeFragment extends Fragment implements MetricsStore.Observer {
             tvPostureRatio.setText(getString(R.string.common_na));
         }
 
-        // ---- 建议 ----
+        // ---- 建议：先立即显示本地规则建议，远端模型生成后无缝替换为 AI 建议 ----
         if (m.hasData) {
-            tvAdvice0.setText(adviceText(m.loadLevel()));
-            tvAdvice1.setText(getString(R.string.homev2_advice_detail_fmt,
-                    shortDuration(m.activeMillis),
-                    shortDuration(m.flexMillis),
-                    m.avgDeg));
+            renderAdvice(m);
         } else {
+            localAdvice = null;
             tvAdvice0.setText(R.string.common_na);
             tvAdvice1.setText(R.string.common_na);
+            tvAdviceTag.setText(R.string.home_advice_tag_local);
         }
 
         // 首页底部看板跟随同一帧数据刷新，不单独注册 Observer。
         if (dataBoard != null) dataBoard.render(m);
+    }
+
+    // ============================================================
+    // 今日建议（AI + 本地兜底）
+    // ============================================================
+
+    private void renderAdvice(Metrics m) {
+        final android.content.Context ctx = requireContext();
+        localAdvice = getString(adviceText(m.loadLevel()));
+        tvAdvice1.setText(getString(R.string.homev2_advice_detail_fmt,
+                shortDuration(m.activeMillis),
+                shortDuration(m.flexMillis),
+                m.avgDeg));
+
+        String day = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
+        if (!day.equals(adviceDay)) {
+            adviceDay = day;
+            aiAdviceText = null;
+            aiAdviceSig = "";
+            adviceFailAt = 0L;
+            adviceFailSig = "";
+            adviceLastReqAt = 0L;
+            advicePending = false;
+            advicePendingSig = "";
+            adviceHandler.removeCallbacks(tagTask);
+        }
+
+        String sig = adviceSignature(m);
+        latestSig = sig;
+        // 同一天同一份数据：直接命中本机缓存，不用再等模型
+        String cached = HomeAiAdvice.cached(ctx, day, sig);
+        if (!cached.isEmpty() && !sig.equals(aiAdviceSig)) {
+            aiAdviceText = cached;
+            aiAdviceSig = sig;
+        }
+        maybeRequestAdvice(ctx, m, sig, day);
+
+        tvAdvice0.setText(aiAdviceText != null ? aiAdviceText : localAdvice);
+        if (advicePending) {
+            tvAdviceTag.setText(getString(R.string.home_advice_tag_thinking) + THINK_DOTS[tagPhase]);
+        } else {
+            adviceHandler.removeCallbacks(tagTask);
+            tvAdviceTag.setText(aiAdviceText != null
+                    ? R.string.home_advice_tag_ai : R.string.home_advice_tag_local);
+        }
+    }
+
+    /**
+     * 指标签名：负荷档位 / 负荷指数每 10 分一档 / 姿态档位 / 屈曲累计每 10 分钟一档。
+     * 只有这些粗粒度状态变化才重新问模型，避免每帧都发请求。
+     */
+    private static String adviceSignature(Metrics m) {
+        int posture = m.hasPosture ? m.postureLevel() : -1;
+        int flexBucket = (int) (m.flexMillis / 600000L);
+        int loadBucket = Math.round(m.loadScore / 10f);
+        return m.loadLevel() + "-" + loadBucket + "-" + posture + "-" + flexBucket;
+    }
+
+    private void maybeRequestAdvice(android.content.Context ctx, Metrics m, String sig, String day) {
+        if (!isAdded() || getView() == null) return;
+        if (advicePending) return;
+        if (sig.equals(aiAdviceSig)) return;
+        if (!HomeAiAdvice.canRequest(ctx)) return;
+        long now = System.currentTimeMillis();
+        if (now - adviceLastReqAt < AI_MIN_INTERVAL_MS) return;
+        if (sig.equals(adviceFailSig) && now - adviceFailAt < AI_RETRY_MS) return;
+
+        advicePending = true;
+        advicePendingSig = sig;
+        adviceLastReqAt = now;
+        tagPhase = 0;
+        adviceHandler.removeCallbacks(tagTask);
+        adviceHandler.postDelayed(tagTask, 450L);
+
+        final android.content.Context app = ctx.getApplicationContext();
+        HomeAiAdvice.request(app, m, (advice, error) -> {
+            if (!isAdded() || getView() == null) return;
+            advicePending = false;
+            adviceHandler.removeCallbacks(tagTask);
+            if (advice != null && !advice.isEmpty()) {
+                aiAdviceText = advice;
+                // 以当前最新指标签名记账：模型回复期间数据略有变化也不再连环重发
+                aiAdviceSig = latestSig != null && !latestSig.isEmpty() ? latestSig : advicePendingSig;
+                adviceFailAt = 0L;
+                adviceFailSig = "";
+                HomeAiAdvice.save(app, day, advicePendingSig, advice);
+                tvAdvice0.setText(advice);
+                tvAdviceTag.setText(R.string.home_advice_tag_ai);
+            } else {
+                adviceFailAt = System.currentTimeMillis();
+                adviceFailSig = advicePendingSig;
+                if (localAdvice != null) tvAdvice0.setText(localAdvice);
+                tvAdviceTag.setText(R.string.home_advice_tag_local);
+            }
+        });
     }
 
     /** 0 合理 / 1 需留意 / 2 不良 → 文案。 */

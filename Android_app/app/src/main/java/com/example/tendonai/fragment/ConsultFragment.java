@@ -27,6 +27,7 @@ import com.example.tendonai.BuildConfig;
 import com.example.tendonai.R;
 import com.example.tendonai.ai.ChatMessage;
 import com.example.tendonai.ai.DeepSeekClient;
+import com.example.tendonai.data.AiMetricsSummary;
 import com.example.tendonai.data.BackendClient;
 import com.example.tendonai.data.BackendConfig;
 import com.example.tendonai.data.ConsultApi;
@@ -802,62 +803,8 @@ public class ConsultFragment extends Fragment {
     private String buildMetricsContext() {
         if (!isAdded()) return "";
         MetricsStore ms = MetricsStore.get(requireContext());
-        Metrics m = ms.getToday();
-        StringBuilder sb = new StringBuilder();
-        sb.append("\n\n【用户腕带设备监测数据（来自 App 本机 ESP32 腕带，回答时请结合这些真实数据）】\n");
-        if (!m.hasData) {
-            sb.append("- 今日暂无有效腕带监测数据（设备未连接或尚未采集到有效帧）。\n");
-        } else {
-            sb.append(String.format(Locale.CHINA,
-                    "- 今日采样 %d 帧，有效佩戴约 %.1f 分钟\n",
-                    m.frames, m.activeMillis / 60000f));
-            sb.append(String.format(Locale.CHINA,
-                    "- 今日负荷指数 %.0f/100（%s）；关节屈伸角平均 %.1f°，峰值 %.1f°，谷值 %.1f°，活动度 ROM %.1f°\n",
-                    m.loadScore, loadLevelLabel(m.loadLevel()), m.avgDeg, m.maxDeg, m.minDeg, m.rom));
-            sb.append(String.format(Locale.CHINA,
-                    "- 当前关节屈伸角 %.1f°；高负荷屈曲(>30°)累计 %.1f 分钟，过度屈曲(>45°)累计 %.1f 分钟\n",
-                    m.currentDeg, m.flexMillis / 60000f, m.highMillis / 60000f));
-            if (m.hasPosture) {
-                sb.append(String.format(Locale.CHINA,
-                        "- 前臂姿态：当前侧偏 %.1f°、俯仰 %.1f°；今日平均侧偏 %.1f°、俯仰 %.1f°；姿态合理占比 %.0f%%；当前结论：%s\n",
-                        m.currentRoll, m.currentPitch, m.avgRoll, m.avgPitch,
-                        m.postureRatio() * 100f, postureLabel(m.postureLevel())));
-            } else {
-                sb.append("- 前臂姿态：暂无姿态数据（老固件或尚未采集）\n");
-            }
-        }
-        sb.append("- 腕带连接状态：")
-                .append(ms.isStreaming() ? "已连接，正在实时采集"
-                        : (ms.isReady() ? "已连接，但暂无新数据帧" : "未连接"))
-                .append("\n");
-
-        List<DailyRecord> hist = ms.history(7);
-        StringBuilder days = new StringBuilder();
-        for (DailyRecord d : hist) {
-            if (!d.hasData) continue;
-            if (days.length() > 0) days.append("；");
-            days.append(d.key).append(" 负荷 ").append(Math.round(d.loadScore))
-                    .append("/100（平均 ").append(String.format(Locale.CHINA, "%.1f°", d.avgDeg)).append("）");
-        }
-        if (days.length() > 0) {
-            sb.append("- 近 7 天有记录日负荷：").append(days).append("\n");
-        }
-        return sb.toString();
-    }
-
-    private static String loadLevelLabel(int level) {
-        switch (level) {
-            case 3: return "过高";
-            case 2: return "偏高";
-            case 1: return "轻度";
-            default: return "正常";
-        }
-    }
-
-    private static String postureLabel(int level) {
-        if (level >= Metrics.POSTURE_BAD) return "不良";
-        if (level == Metrics.POSTURE_WARN) return "需留意";
-        return "合理";
+        return AiMetricsSummary.forChat(ms.getToday(), ms.history(7),
+                ms.isStreaming(), ms.isReady());
     }
 
     private void append(int sender, String text) {
