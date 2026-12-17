@@ -1,23 +1,26 @@
 # -*- coding: utf-8 -*-
 """
-蓝牙护腕数据源（与摄像头并行）：协议帧解析 + 真实 BLE 连接。
+蓝牙护腕数据源（硬件姿态）与摄像头数据的融合。
 
-接入策略（已与用户确认）：
-  - 与摄像头并行：护腕戴的那只手以蓝牙角度为准；另一只手仍由摄像头（视觉）判定。
-  - 真实 BLE：用 bleak 订阅通知，后台线程收字节流。
-  - 帧里是需换算的数据，本模块解析成 (side, raw_angle) 后，由主程序喂给
-    SessionMonitor.update()，统计 / CSV / 汇总 / 休息提醒全部复用。
+接入策略：
+  - 真实 BLE：用 bleak 订阅通知（特征 beb5483e-...），后台线程收字节流；
+  - 固件帧支持 v1 56 字节与 v2 64 字节（硬件 hardware/ 固件当前发 64 字节，
+    多了 roll/pitch，jointDeg 偏移不变，CRC 仍覆盖第 1~54 字节）；
+  - 融合（fuse_detections）：硬件在线（GATT 已连接且 2 秒内有新有效帧）时，
+    与摄像头角度加权融合：fused = α·hw + (1-α)·cam（α = FUSION_ALPHA_HW，默认 0.8）；
+    摄像头看不到该手时取硬件角度；硬件未连接/超时失联则回退为纯摄像头角度。
 
 ================================================================================
-协议帧格式（56 字节，MTU=64 可整帧发送）：
+协议帧格式（v1 = 56 字节 / v2 = 64 字节，小端）：
     [0]      = 0xAA                    同步头
     [1..16]  = q0   : 4 × float32 LE  -> 近端(参考)传感器姿态四元数 (x,y,z,w)
     [17..32] = q1   : 4 × float32 LE  -> 远端(关节)传感器姿态四元数 (x,y,z,w)
-    [33..48] = qJoint: 4 × float32 LE -> 关节相对姿态(已扣中立姿态)= qRel·conj(qCal)
-    [49..52] = jointDeg: float32 LE   -> 关节角(度)= qJoint 的主旋转角
+    [33..48] = qJoint: 4 × float32 LE -> 关节相对姿态(已扣中立姿态)
+    [49..52] = jointDeg: float32 LE   -> 关节角(度，屈曲为正、背伸为负)
     [53..54] = frame counter (uint16 LE, 每帧 +1)
-    [55]     = CRC8 = 第 1~54 字节之和 mod 256（不含头）
-注：jointDeg 已扣中立姿态，直接作为偏离中性的角度(度)使用，无需再算四元数。
+    v1: [55] = CRC8；v2: [55..62] = roll/pitch(未纳入 CRC)，[63] = CRC8
+    CRC8 = sum(byte[1..54]) & 0xFF（不含头；v1/v2 同一算法、不同存放位置）
+注：jointDeg 已扣中立姿态，取绝对值后作为偏离中性的角度(度)使用。
 ================================================================================
 """
 
@@ -46,9 +49,14 @@ BT_FRESH_TTL = 2.0
 ANGLE_RAW_OFFSET = 0.0
 ANGLE_RAW_SCALE = 1.0
 
-# 协议帧定长参数
+# 融合权重：硬件在线且摄像头也可用时，硬件角度占 80%、摄像头占 20%
+FUSION_ALPHA_HW = 0.8
+
+# 协议帧参数：v1=56 字节，v2=64 字节（当前硬件固件输出 v2）
 FRAME_HEADER = 0xAA
-FRAME_LEN = 56
+FRAME_LEN_V1 = 56
+FRAME_LEN_V2 = 64
+FRAME_LEN = FRAME_LEN_V2           # 默认按最新固件 v2 帧长
 CRC_RANGE = slice(1, 55)            # 参与 CRC 的字节范围（第 1~54 字节）
 JOINT_DEG_OFF = 49                  # jointDeg(float32 LE) 起始偏移
 
@@ -81,12 +89,12 @@ def parse_frame(raw: bytes, side: str = WRISTBAND_SIDE) -> Optional[Detection]:
     调用方会直接忽略 None，不进统计。
     首字节不是同步头（明显不同步）时抛 BluetoothFrameError。
     """
-    if len(raw) != FRAME_LEN:
+    if len(raw) not in (FRAME_LEN_V1, FRAME_LEN_V2):
         return None
     if raw[0] != FRAME_HEADER:
         raise BluetoothFrameError("同步头缺失 (期望 0xAA)")
-    # CRC8：第 1~54 字节之和 mod 256
-    if (sum(raw[CRC_RANGE]) & 0xFF) != raw[55]:
+    # CRC8：第 1~54 字节之和 mod 256；v1 存在 [55]，v2 存在 [63]
+    if (sum(raw[CRC_RANGE]) & 0xFF) != raw[len(raw) - 1]:
         return None
     joint_deg = struct.unpack_from("<f", raw, JOINT_DEG_OFF)[0]
     if not math.isfinite(joint_deg):
@@ -95,25 +103,75 @@ def parse_frame(raw: bytes, side: str = WRISTBAND_SIDE) -> Optional[Detection]:
     return (side, angle)
 
 
+def fuse_detections(camera: List[Detection],
+                    bt_latest: Dict[str, Tuple[float, float]],
+                    now: float,
+                    ttl: float = BT_FRESH_TTL,
+                    alpha_hw: float = FUSION_ALPHA_HW):
+    """
+    融合摄像头检测与硬件（蓝牙护腕）姿态，返回 (detections, meta)。
+
+    融合规则（逐手、逐帧）：
+      - 硬件读数需“新鲜”（now - ts <= ttl）才参与，否则视为硬件未连接/失联；
+      - 硬件在线 + 摄像头可见：fused = α·hw + (1-α)·cam，α = alpha_hw（默认 0.8），
+        source = "fusion"（硬件精度高、摄像头提供视觉锚点与平滑）；
+      - 硬件在线 + 摄像头没看到该手：fused = hw，source = "hardware"；
+      - 硬件不在线 + 摄像头可见：fused = cam，source = "camera"（回退纯摄像头）；
+      - 两侧都没有：不产生该手结果。
+
+    meta: side -> {
+        "source": "fusion" | "hardware" | "camera",
+        "angle": 融合后角度, "camera_angle": 摄像头角度或 None,
+        "hardware_angle": 硬件角度或 None, "alpha_hw": 实际硬件权重,
+    }
+    调用方据 meta 在界面/报告/CSV 中标注数据来源。
+    """
+    cam_map: Dict[str, float] = {}
+    for side, angle in camera:
+        cam_map[side] = float(angle)
+
+    hw_map: Dict[str, float] = {}
+    for side, (angle, ts) in (bt_latest or {}).items():
+        if now - ts <= ttl:
+            hw_map[side] = float(angle)
+
+    detections: List[Detection] = []
+    meta: Dict[str, dict] = {}
+
+    for side in sorted(set(cam_map) | set(hw_map)):
+        cam = cam_map.get(side)
+        hw = hw_map.get(side)
+        if hw is not None and cam is not None:
+            a = max(0.0, min(1.0, float(alpha_hw)))
+            fused = a * hw + (1.0 - a) * cam
+            src = "fusion"
+            used_alpha = a
+        elif hw is not None:
+            fused = hw
+            src = "hardware"
+            used_alpha = 1.0
+        else:
+            fused = cam
+            src = "camera"
+            used_alpha = 0.0
+        detections.append((side, fused))
+        meta[side] = {
+            "source": src,
+            "angle": fused,
+            "camera_angle": cam,
+            "hardware_angle": hw,
+            "alpha_hw": used_alpha,
+        }
+    return detections, meta
+
+
 def merge_detections(camera: List[Detection],
                      bt_latest: Dict[str, Tuple[float, float]],
                      now: float,
                      ttl: float = BT_FRESH_TTL) -> List[Detection]:
-    """
-    合并摄像头与蓝牙的检测结果。
-
-    规则：
-      - 摄像头结果先入表（side -> angle）；
-      - 对蓝牙侧“新鲜”的读数（now - ts <= ttl）覆盖对应 side 的角度；
-      - 返回 list[(side, angle)] 供 SessionMonitor.update 使用。
-    """
-    merged: Dict[str, float] = {}
-    for side, angle in camera:
-        merged[side] = angle
-    for side, (angle, ts) in bt_latest.items():
-        if now - ts <= ttl:
-            merged[side] = angle
-    return list(merged.items())
+    """兼容旧调用：只返回融合后的 [(side, angle)]，等价于 fuse_detections()[0]。"""
+    detections, _meta = fuse_detections(camera, bt_latest, now, ttl)
+    return detections
 
 
 class BleakWristband:
@@ -134,6 +192,7 @@ class BleakWristband:
 
     # ---- 帧同步：在缓冲里按 0xAA 头 + CRC 校验切出完整帧 ----
     def _extract_frames(self) -> List[bytes]:
+        """在字节流里按 0xAA 头 + CRC 切帧，同时兼容 v1(56B) 与 v2(64B)。"""
         frames: List[bytes] = []
         buf = self._buf
         i = 0
@@ -142,13 +201,23 @@ class BleakWristband:
             if buf[i] != FRAME_HEADER:
                 i += 1
                 continue
-            if i + FRAME_LEN > n:
-                break  # 末尾不足一帧，等更多数据
-            candidate = bytes(buf[i:i + FRAME_LEN])
-            # 用 CRC 校验确认是真实帧（浮点数据里可能碰巧出现 0xAA）
-            if (sum(candidate[CRC_RANGE]) & 0xFF) == candidate[55]:
-                frames.append(candidate)
-                i += FRAME_LEN
+            rest = n - i
+            if rest < FRAME_LEN_V1:
+                break  # 连最短一帧都不够，等更多数据
+            matched = None
+            # 先试 v2(64B)，再试 v1(56B)：CRC 只覆盖 1~54 字节，放在帧尾
+            for flen in (FRAME_LEN_V2, FRAME_LEN_V1):
+                if rest < flen:
+                    continue
+                candidate = bytes(buf[i:i + flen])
+                if (sum(candidate[CRC_RANGE]) & 0xFF) == candidate[flen - 1]:
+                    matched = candidate
+                    break
+            if matched is not None:
+                frames.append(matched)
+                i += len(matched)
+            elif rest < FRAME_LEN_V2:
+                break  # 56~63 字节且 56B 校验失败：可能是 v2 还没收全，等下一包
             else:
                 i += 1  # 假同步头，跳过继续找
         self._buf = buf[i:]
