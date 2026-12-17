@@ -706,4 +706,30 @@
     <string name="profile_band_disconnected">未连接</string>
     <string name="profile_band_bound">已绑定 · 未连接</string>
     <string name="consult_login_need_profile">请先在「我的」页登录或注册账号</string>
+
+    <!-- ===================== 腕关节运动学（双 MPU6050 算法包） ===================== -->
+    <string name="wm_entry_title">腕关节运动学（双 IMU）</string>
+    <string name="wm_entry_sub">掌屈 / 背伸 / 桡偏 / 尺偏 · ROM · 速度 · 稳定性 · 完成率</string>
+    <string name="wm_title">腕关节运动学</string>
+    <string name="wm_subtitle">双 MPU6050 · Mahony / 相对姿态 · 仅运动学监测，非临床诊断</string>
+    <string name="wm_section_status">传感器与校准</string>
+    <string name="wm_section_angles">关节角度（功能轴标定后输出）</string>
+    <string name="wm_section_metrics">运动指标（5 秒滑动窗口）</string>
+    <string name="wm_section_calib">功能轴向标定</string>
+    <string name="wm_label_palmar">掌屈</string>
+    <string name="wm_label_dorsal">背伸</string>
+    <string name="wm_label_radial">桡偏</string>
+    <string name="wm_label_ulnar">尺偏</string>
+    <string name="wm_label_rom_flex">屈伸 ROM</string>
+    <string name="wm_label_rom_rad">桡尺 ROM</string>
+    <string name="wm_label_speed">运动速度</string>
+    <string name="wm_label_stability">运动稳定性</string>
+    <string name="wm_label_completion">动作完成率</string>
+    <string name="wm_btn_neutral">记录中立位</string>
+    <string name="wm_btn_flex">采集掌屈轴</string>
+    <string name="wm_btn_radial">采集桡偏轴</string>
+    <string name="wm_btn_clear">清除标定</string>
+    <string name="wm_calib_steps">标定步骤：① 手腕保持中立位点「记录中立位」；② 保持掌屈（向手心弯）姿势点「采集掌屈轴」；③ 保持桡偏（拇指侧）姿势点「采集桡偏轴」。完成后才显示掌屈/背伸/桡偏/尺偏；未标定前显示“--”，不把未经验证的欧拉角当临床角度。</string>
+    <string name="wm_disclaimer">提示：MPU6050 无磁力计，航向角会漂移；本页输出仅用于腕关节运动学监测与训练反馈，不能作为腱鞘炎诊断或临床严重程度评分。</string>
+    <string name="wm_na">--</string>
 </resources>

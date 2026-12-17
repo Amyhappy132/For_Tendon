@@ -51,6 +51,12 @@
             </intent-filter>
         </activity>
 
+        <!-- ===== 腕关节运动学（双 MPU6050 算法包） ===== -->
+        <activity
+            android:name=".WristMotionActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
         <!-- ===== 记录详情 / Record detail ===== -->
         <activity
             android:name=".RecordDetailActivity"
