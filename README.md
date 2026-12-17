@@ -9,7 +9,7 @@
 | 目录 | 内容 | 技术栈 |
 |---|---|---|
 | `Android_app/` | 安卓 App（首页 / 理疗 / 手环 / 咨询 / 我的），含 BLE 采集、AI 问诊、云端登录与资料同步 | Java, minSdk 26, ViewBinding |
-| `server/` | Java 后端：登录授权、医生工作台、运营中心、MySQL 数据层 | JDK 17, `com.sun.net.httpserver`, JDBC，零第三方依赖 |
+| `server/` | Java 后端：登录授权、医生工作台、运营中心、MySQL 数据层 | JDK 17+, `com.sun.net.httpserver`, JDBC，零第三方依赖 |
 | `hardware/` | ESP32-C3 双 MPU6050 腕关节姿态固件，100Hz 融合、50Hz BLE 回传 | PlatformIO, Arduino, NimBLE |
 
 > `Android_app/esp32/` 是合并前的旧版固件（多文件拆分），已标 `ARCHIVED.md`，只作对照，固件一律改 `hardware/`。
@@ -23,8 +23,9 @@
 
 ## 运行环境
 
-- **JDK 17**：放在仓库内 `.tools\jdk17\jdk-*`（已被 `.gitignore` 忽略，不入库）。
-  两个 bat 都用相对路径自动探测 `..\.tools\jdk17`，找不到才回退 `JAVA_HOME`，**不用手配环境变量**。
+- **JDK 17 及以上**（21、25 等新版本也可以）：两个 bat 自动查找，顺序为
+  `JAVA_HOME` → 仓库内 `.tools\jdk17\jdk-*` → `PATH` 里的 `javac`；低于 17 的 JDK 会被跳过。
+  仓库内置 JDK 17 放在 `.tools\jdk17\jdk-*`（已被 `.gitignore` 忽略，不入库）；想用系统新版本就设置 `JAVA_HOME`。
 - **Android SDK**：`Android_app\local.properties` 里是本机 SDK 路径，换机器需要改这一行（不纳入版本控制）。
 - 所有脚本只用 `%~dp0` / `..\` 这类相对路径，仓库整体搬到别的盘符也能直接跑。
 
@@ -37,11 +38,21 @@ cd server
 start.bat                 :: 默认 config.demo.properties，端口 8080
 ```
 
-浏览器打开 <http://localhost:8080/login>，账号 `admin / admin123`。
+浏览器打开 <http://localhost:8080/login>，账号以登录页提示为准（当前为 `admin / admin123`）。
 演示模式数据在内存里，重启即清空；要看登录页 / 医生端 / 运营中心够用。
 
-接真库时把 `server/config.properties` 里的 `auth.store` 改成 `mysql` 并填好连接串，
-先执行 `server/sql/backend_auth.sql` 与 `server/sql/tendonai_schema.sql`。
+### 后端（MySQL 模式）
+
+先确认 Windows 的 MySQL 服务已启动、`server/config.properties` 的 `db.url` / `db.user` / `db.password` 正确，
+且库 `tendonai` 已创建（`CREATE DATABASE tendonai DEFAULT CHARACTER SET utf8mb4;`）。然后：
+
+```bat
+cd server
+start.bat config.properties
+```
+
+启动日志出现 `存储模式 mysql，数据库 可用` 即成功；启动时会自动执行 `sql/*.sql` 建表并写入演示账号。
+注意不带参数直接 `start.bat` 会用 `config.demo.properties`（内存模式），不会连 MySQL。
 
 ### 安卓端
 
