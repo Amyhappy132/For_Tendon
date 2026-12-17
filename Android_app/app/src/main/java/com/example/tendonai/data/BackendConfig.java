@@ -12,6 +12,8 @@ public final class BackendConfig {
 
     private static final String PREF = "tendonai_backend";
     private static final String KEY_BASE = "base";
+    /** BackendClient 读取的地址键；两处必须同步，否则登录页改了地址 AI/资料接口仍打到旧地址。 */
+    private static final String KEY_BASE_CLIENT = "base_url";
     private static final String KEY_PAIR = "pair";
     private static final String KEY_TOKEN = "token";
     private static final String KEY_PATIENT = "patient_id";
@@ -39,8 +41,10 @@ public final class BackendConfig {
     }
 
     public static void saveServer(Context c, String base, String pair) {
+        String b = base == null ? "" : base.trim();
         prefs(c).edit()
-                .putString(KEY_BASE, base == null ? "" : base.trim())
+                .putString(KEY_BASE, b)
+                .putString(KEY_BASE_CLIENT, b)
                 .putString(KEY_PAIR, pair == null ? "" : pair.trim())
                 .apply();
     }

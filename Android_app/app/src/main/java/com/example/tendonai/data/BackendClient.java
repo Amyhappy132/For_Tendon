@@ -93,7 +93,10 @@ public final class BackendClient {
     public static String baseUrl(Context context) {
         SharedPreferences p = context.getApplicationContext()
                 .getSharedPreferences(PREF, Context.MODE_PRIVATE);
-        String url = p.getString(KEY_BASE, DEFAULT_BASE);
+        String url = p.getString(KEY_BASE, "");
+        // 兼容旧数据：早期版本只写 BackendConfig 的 base 键，或只写本类的 base_url 键。
+        if (url == null || url.trim().isEmpty()) url = BackendConfig.base(context);
+        if (url == null || url.trim().isEmpty()) url = DEFAULT_BASE;
         return normalize(url);
     }
 
