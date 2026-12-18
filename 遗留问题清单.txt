@@ -1,0 +1,180 @@
+TendonAI 遗留问题与「屎山」风险清单
+============================================================
+盘点日期：2026-12-18
+盘点范围：D:\Codes\Tendon device（main 分支，提交 828c072 之后）
+说明：本清单是只读盘点结果，按「会直接出事 → 已在长成屎山 → 仓库卫生」排序；
+      文末附 P0 修复记录。
+
+============================================================
+一、P0：会直接出事的遗留问题（必须先处理）
+============================================================
+
+[P0-1] 明文凭据入库
+- 现状：server/config.properties 被 git 跟踪，内含真实 MySQL root 口令和
+  bootstrap 管理员口令；同一管理员口令还曾出现在 README.md、server/README.md、
+  server/config.demo.properties、server/web/login.html、Main.java 的默认值里。
+  git 历史（b26da54 起）中全部可见。
+- 风险：能看仓库的人 = 能连数据库 + 能登后台管理员；只删文件不能消除历史。
+- 位置：server/config.properties、server/config.demo.properties、server/.gitignore、
+  server/web/login.html、server/src/main/java/com/tendonai/backend/Main.java
+- 修复方向：config.properties 移出跟踪并写入 .gitignore；新增
+  server/config.example.properties 模板；仓库内演示口令统一改为 README 声明的
+  admin / admin123；真实 MySQL 与管理员口令全部轮换。
+
+[P0-2] App 在线登录 /api/auth/app-login 不可用（MySQL 凭据不一致）
+- 现状：server/config.properties 里的 db.password 连本机 MySQL 26.10 被拒
+  （ERROR 1045 Access denied for user 'root'@'localhost'），MySQL 模式下
+  MysqlAuthStore 无法建连，App 登录只能走本地降级；demo(memory) 模式不受影响。
+- 风险：真机/MySQL 模式下在线登录、资料同步、医生端同一账号体系都不可用。
+- 位置：server/config.properties（本机未跟踪配置）、server/src/.../store/MysqlAuthStore.java
+- 修复方向：取得可用 MySQL 凭据后改用专用库账号（非 root），验证
+  /api/auth/app-login 返回 200 + token；不把新口令写回仓库。
+
+[P0-3] 联调配置直接暴露在默认构建里
+- 现状：
+  * AndroidManifest.xml：android:allowBackup="true"（会话 token、本地资料可被云备份）
+    且 android:usesCleartextTraffic="true"。
+  * server：cors.allowedOrigin=*，并且与 Access-Control-Allow-Credentials: true 组合，
+    任意站点都能带登录态调用接口。
+  * App 默认地址写死 http://10.0.2.2:8080。
+- 风险：token 随系统备份外泄；任意网页可跨域读医生端/运营端接口；明文 HTTP 可被同网段嗅探。
+- 修复方向：allowBackup 关闭；CORS 改精确白名单（默认不放开跨域）；
+  cleartext 仅保留在联调阶段并在清单/README 标注，上线必须换 HTTPS 后删除。
+
+[P0-4] 双登录体系 / 双 token 存储 / 双地址键
+- 现状：
+  * 登录态：BackendConfig（tendonai_backend：base + base_url + pair + token + patient_id）
+    与 ConsultSession（tendonai_consult：user + token + consent + thread + doctor...）。
+  * App 在线登录（/api/auth/app-login）把 token 写入 ConsultSession；
+    局域网登录（LanClient → /api/auth/login）把 wg_session 写入 BackendConfig。
+  * BackendClient.baseUrl() 还有 base_url → base → 默认值 三层回落。
+- 风险：两套 token/两套地址并存，正是此前「真机首页 AI 建议打旧地址」类 bug 的根源；
+  以后任何改地址/改登录都可能只改到一半。
+- 修复方向：地址只保留 base_url 一个键（读取时迁移旧 base）；
+  token 只保留 BackendConfig 一份（ConsultSession 代理读写，旧 token 启动时迁移）；
+  HomeAiAdvice 去掉重复的局域网分支。
+
+============================================================
+二、P1：正在长成屎山的结构问题
+============================================================
+
+[P1-5] AI 调用四条并行链路，改一句话要改五处
+- 首页建议：HomeAiAdvice → BackendClient Bearer /api/ai/chat
+- 咨询主路径：EduConsultFragment → LanClient.aiChat（Cookie）
+- 咨询直连：EduConsultFragment.requestAiDirect() → DeepSeekClient 直打
+  https://api.deepseek.com/chat/completions + BuildConfig.DEEPSEEK_API_KEY
+- 本地兜底：fallbackAi() → ConsultCloud → 本机 AgentEngine / Retriever
+- 另有 Android_app/agent/java-native/ 一份独立可运行副本，已与 App 内 agent 包分叉
+  （AgentEngine/Retriever/Json/LocalHospitalAgent/ConsultResult 逐个 diff 都不同）。
+- 风险：提示词、数据注入、超时、降级策略分散，改一处漏三处。
+
+[P1-6] 网络层碎片化
+- BackendClient、LanClient、ConsultApi、ConsultCloud、DeviceReporter、HomeAiAdvice
+  各自实现 HttpURLConnection + JSON 解析 + 线程/回调；无统一请求/错误/鉴权抽象。
+- 手写 JSON 解析器有两份：Android agent/Json.java 与 server/Json.java。
+- 位置：Android_app/app/src/main/java/com/example/tendonai/data/、agent/、
+  server/src/main/java/com/tendonai/backend/Json.java
+
+[P1-7] 巨型类与单一状态源
+- EduConsultFragment.java（1095 行）：科普列表+筛选+视频/文章跳转+分屏手势/吸附/折叠
+  +AI 对话+转人工+医生选择+持久化全部集中在一个类。
+- BleManager.java（1400+ 行）/ BleProtocol.java（800+ 行）：单例+扫描+连接+重连+
+  分包+状态机全在一起。
+- BandFragment（956）、CommandFragment（632）、ProfileFragment（568）、
+  HomeFragment（443）：页面与业务逻辑高度耦合。
+- 服务端 Main.java（634 行）：路由分发+登录注册+资料+看板+咨询+AI+静态文件一个入口类；
+  Chat.java 另有 418 行。
+- 固件 hardware/src/main.cpp（1395 行）：振动/告警/姿态/协议全靠大量 static 全局变量；
+  Heater.cpp 533 行。
+- 风险：改动回归成本高、并发/生命周期问题难定位、无法单测。
+
+[P1-8] Schema 双份且无迁移版本
+- Android_app/docs/sql/tendonai_schema.sql 与 server/sql/tendonai_schema.sql 完全一致；
+  改表容易只改一份。
+- DB.initSchema() 只是顺序执行 4 个 CREATE TABLE IF NOT EXISTS 脚本，无版本表；
+  后续加字段只能靠手工 ALTER。
+
+[P1-9] 两套存储实现 + 两套配置
+- auth.store=mysql|memory 对应 MysqlAuthStore / MemoryAuthStore，接口靠人肉对齐。
+- config.properties 与 config.demo.properties 并存，默认跑 demo，差异容易掩盖问题。
+
+[P1-10] 没有任何自动化测试
+- App 无 src/test、androidTest；服务端无测试；hardware/test/ 只有 PlatformIO 模板 README。
+- 回归全靠模拟器/真机手点：分屏吸附、AI 降级、BLE 重连这类逻辑只能靠人记。
+
+============================================================
+三、P2：仓库卫生与死代码
+============================================================
+
+[P2-11] 归档副本仍在主分支
+- Android_app/esp32/：旧多文件固件（ARCHIVED.md 自己写着勿改），易在错误副本上改 bug。
+- hardware/his/main.cpp：实验代码，含 digitalWrite(8) 和非正式字符串。
+
+[P2-12] 空壳/未完成页面
+- PlanFragment.java：类体全部被注释。
+- RecordDetailActivity.java：方法全是 TODO；fragment_record_detail.xml 无人引用。
+- BandFragment.startMonitoring() 仍有 TODO；strings.xml:242 还是
+  「佩戴指引（TODO: 接入图文/视频页）」。
+
+[P2-13] 二进制与 IDE 文件入库
+- Android_app/dist/ 约 14MB（APK/zip/二维码）。
+- server/lib/mysql-connector-j-8.4.0.jar 约 2.5MB。
+- server/.idea/、*.iml 被跟踪（.gitignore 只忽略了 Android 的 .idea，漏了 server）。
+
+[P2-14] 异常吞没
+- 全仓 107 处 catch，不少是空 catch (… ignored) {}；BLE/网络路径出问题只能翻 logcat。
+
+[P2-15] 旧仓库仍在本地
+- D:\Codes\TendonAI、D:\Codes\TendonAI-Backend 已归档只读，但与 agent 模块同源，易翻错文件。
+- D:\Codes\Tendon device.7z 为 12-08 备份，容易误用旧配置。
+
+============================================================
+四、建议的整治顺序（投入产出从高到低）
+============================================================
+1. 止血：轮换并移出仓库凭据（P0-1、P0-2）；清理登录接口与默认配置风险（P0-3）。
+2. 收口登录与地址：单一 token、单一 base_url（P0-4）。
+3. 清仓库：删 PlanFragment、RecordDetailActivity + 无用布局、dist/、server/.idea、
+   *.iml、重复 schema、esp32/、his/；agent/java-native 标注仅供参考或删除（P2）。
+4. 收口 AI：抽一个 AiGateway，首页与咨询共用；DeepSeekClient 直连要么删要么封进网关。
+5. 拆大类：EduConsultFragment 先拆分屏手势控制器与对话控制器；服务端 Main 按 handler 拆；
+   固件按 IMU/振动/告警/BLE 拆模块。
+6. 兜底网：给服务端路由和 Android 纯逻辑（Metrics 汇总、分屏比例、Json 解析）补最小单测。
+
+============================================================
+五、P0 修复记录（2026-12-18）
+============================================================
+
+[P0-1] 已修复（仓库侧）；真实口令轮换待完成
+- server/config.properties 已 git rm --cached 并加入 server/.gitignore；
+- 新增 server/config.example.properties 模板（口令为 CHANGE_ME）；
+- 仓库内演示配置/登录页/文档/默认值统一为演示口令 admin123；
+- 仍未完成：git 历史中的旧数据库口令需要在 MySQL 侧轮换（历史重写未做），
+  需要可用的 MySQL 凭据后一并处理。
+
+[P0-2] 部分完成（本机 MySQL 凭据待提供）
+- 代码路径本身正常；演示(memory)模式已实测：
+  POST /api/auth/app-login（patient@tendonai.cn / 123456，consent=true）→ 200 + token；
+  登录后 Bearer 访问 /api/ai/status、/api/patients/me、/api/doctors 均 200；无 consent → 403。
+- 待办：本机 MySQL 26.10 拒绝当前配置口令（Access denied），拿到可用凭据后
+  创建专用账号 tendonai_app（只授权 tendonai.*），写入未跟踪的 config.properties，
+  再用 start.bat config.properties 复测 app-login。
+
+[P0-3] 已修复
+- AndroidManifest.xml：allowBackup="false"；usesCleartextTraffic 保留并注明仅联调、上线换 HTTPS 后删除。
+- HttpUtil.java：CORS 改为精确白名单（默认不输出跨域头）；Main.java 默认值由 * 改为空；
+  config.demo.properties / config.example.properties / 本机 config.properties 设为
+  http://localhost:8080,http://127.0.0.1:8080。
+- 实测：Origin 为 http://evil.example 时响应无 Access-Control-* 头；
+  Origin 为 http://localhost:8080 时正确回显且带 Credentials。
+
+[P0-4] 已修复
+- BackendConfig：地址只保留 base_url（读到旧 base 键自动迁移并删除旧键）；token 唯一入口。
+- BackendClient：baseUrl/setBaseUrl 全部走 BackendConfig，删除自己的 prefs/键读写。
+- ConsultSession：token()/login()/logout() 代理 BackendConfig；旧 tendonai_consult.token 构造时迁移。
+- HomeAiAdvice：canRequest 只看统一 token；删除重复的 LanClient 分支，统一 Bearer 调 /api/ai/chat。
+- 验证：Android_app/build.bat（assembleDebug）BUILD SUCCESSFUL；
+  服务端 start.bat 以演示配置编译运行通过，接口回归见 P0-2。
+
+[文档]
+- 重写 README.md（目录/功能/运行/账号/配置/AI 链路/安全清单/FAQ/缺口）；
+- 重写 server/README.md（目录/启动/配置/认证会话/接口一览/AI 代理/安全/边界）。

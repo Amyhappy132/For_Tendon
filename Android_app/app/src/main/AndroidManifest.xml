@@ -29,13 +29,13 @@
         android:required="false" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.TendonAI"
-        android:usesCleartextTraffic="true"><!-- 当前后端是 http，联调必需；上线换 https 后请删掉 -->
+        android:usesCleartextTraffic="true"><!-- 仅联调用：局域网后端目前是 http；上线换 https 后必须删掉此项 -->
 
         <!-- ===== 首页 / Home (hosts the bottom navigation) ===== -->
         <activity

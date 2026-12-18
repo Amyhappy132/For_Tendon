@@ -9,16 +9,14 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.IOException;
 import java.util.List;
 
 /**
  * 首页「今日建议」的 AI 生成通道：远端模型（后端 /api/ai/chat 代理 1.ariseserver.lol 上的模型）
  * 根据腕带真实数据生成一句可执行建议；远端不可用、未登录或超时由首页回落本地规则建议。
  *
- * 请求复用 App 已有鉴权：
- *   1) 咨询页登录拿到的云端 token → BackendClient Bearer 调 /api/ai/chat；
- *   2) 局域网主机会话（wg_session Cookie）→ LanClient.aiChat；
+ * 请求复用 App 已有鉴权：统一会话 token（BackendConfig，App 登录与局域网登录共用）
+ * → BackendClient Bearer 调后端 /api/ai/chat；
  * 结果按「日期 + 指标签名」缓存在本机，同一份数据不会重复请求模型。
  */
 public final class HomeAiAdvice {
@@ -83,11 +81,9 @@ public final class HomeAiAdvice {
     // 请求
     // ============================================================
 
-    /** 有任一可用登录态才调后端；未登录直接走本地建议，不弹任何错误。 */
+    /** 有登录会话（App 登录或局域网登录）才调后端；未登录直接走本地建议，不弹任何错误。 */
     public static boolean canRequest(Context c) {
-        if (c == null) return false;
-        if (ConsultSession.get(c).hasToken()) return true;
-        return BackendConfig.loggedIn(c) && !BackendConfig.token(c).isEmpty();
+        return c != null && ConsultSession.get(c).hasToken();
     }
 
     /**
@@ -109,7 +105,7 @@ public final class HomeAiAdvice {
             return;
         }
 
-        // 1) 咨询页登录 token：Bearer 调同一个后端的 /api/ai/chat
+        // 统一的会话 token（App 登录与局域网登录共用，见 BackendConfig）：Bearer 调同一个后端的 /api/ai/chat
         String token = ConsultSession.get(app).token();
         if (token != null && !token.isEmpty()) {
             JSONObject body = new JSONObject();
@@ -126,32 +122,6 @@ public final class HomeAiAdvice {
                 }
                 deliver(parseReply(res.body), cb);
             });
-            return;
-        }
-
-        // 2) 局域网主机会话：Cookie wg_session 调同一路径
-        final String lanToken = BackendConfig.token(app);
-        if (BackendConfig.loggedIn(app) && !lanToken.isEmpty()) {
-            new Thread(() -> {
-                String reply = null;
-                String err = null;
-                try {
-                    LanClient.Resp r = LanClient.aiChat(app, messages);
-                    if (r.ok()) {
-                        reply = r.str("content");
-                        if (reply == null || reply.trim().isEmpty()) {
-                            err = r.msg();
-                        }
-                    } else {
-                        err = r.msg();
-                    }
-                } catch (IOException e) {
-                    err = e.getMessage() == null ? "网络不可达" : e.getMessage();
-                }
-                final String fReply = reply;
-                final String fErr = err;
-                MAIN.post(() -> deliver(fReply, cb, fErr));
-            }, "home-ai-advice").start();
             return;
         }
 

@@ -3,3 +3,6 @@ out/
 .*-cookie
 .gradel-check-*.js
 .DS_Store
+
+# 本机运行配置（含数据库口令与管理员初始口令），只提交 config.example.properties 模板和演示用的 config.demo.properties
+config.properties

@@ -7,19 +7,51 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 public final class HttpUtil {
     public static final String COOKIE = "TENON_SESSION";
-    private static String corsOrigin = "*";
+
+    /**
+     * CORS 白名单。
+     * - 默认（配置为空）不输出任何跨域头：网页与 API 同源、App 不是浏览器，都不需要 CORS；
+     * - 只有请求的 Origin 精确命中白名单才回显该 Origin 并允许携带 Cookie，
+     *   不再输出 "Access-Control-Allow-Origin: * + Credentials" 这种任意站点可带的组合；
+     * - 若确实要临时放开，配置 "*" 时会回显请求 Origin（仍不使用通配符）。
+     */
+    private static volatile List<String> corsOrigins = List.of();
+    private static volatile boolean corsWildcard = false;
 
     private HttpUtil() {}
 
-    public static void setCors(String origin) { corsOrigin = origin == null ? "*" : origin; }
+    public static void setCors(String raw) {
+        String v = raw == null ? "" : raw.trim();
+        if ("*".equals(v)) {
+            corsOrigins = List.of();
+            corsWildcard = true;
+            return;
+        }
+        List<String> list = new ArrayList<>();
+        if (!v.isEmpty()) {
+            for (String s : v.split(",")) {
+                String o = s.trim();
+                if (!o.isEmpty()) list.add(o);
+            }
+        }
+        corsOrigins = List.copyOf(list);
+        corsWildcard = false;
+    }
 
     public static void cors(HttpExchange ex) {
-        ex.getResponseHeaders().add("Access-Control-Allow-Origin", corsOrigin);
+        String origin = ex.getRequestHeaders().getFirst("Origin");
+        if (origin == null || origin.isBlank()) return;
+        boolean allowed = corsWildcard || corsOrigins.contains(origin);
+        if (!allowed) return;
+        ex.getResponseHeaders().add("Access-Control-Allow-Origin", origin);
+        ex.getResponseHeaders().add("Vary", "Origin");
         ex.getResponseHeaders().add("Access-Control-Allow-Credentials", "true");
         ex.getResponseHeaders().add("Access-Control-Allow-Headers", "Content-Type, Authorization");
         ex.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, OPTIONS");

@@ -4,16 +4,20 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * 主机（管理端）连接配置与会话令牌。
+ * 主机（管理端）连接配置与登录令牌的唯一读写入口。
  *
- * 沿用项目现有的 SharedPreferences 方式，不新增数据库、不改网络配置。
+ * 约定：
+ *  - 服务器地址只存一个键 {@code base_url}；早期版本写过的 {@code base} 键在首次读取时就地迁移；
+ *  - 会话 token 只存一个键 {@code token}。App 登录（/api/auth/app-login）、咨询接口、
+ *    局域网同步（LanClient / DeviceReporter）都用同一个后端会话，不再各自保存一份；
+ *    旧版本存在 ConsultSession（tendonai_consult）里的 token 由 ConsultSession 构造时迁移过来。
  */
 public final class BackendConfig {
 
     private static final String PREF = "tendonai_backend";
-    private static final String KEY_BASE = "base";
-    /** BackendClient 读取的地址键；两处必须同步，否则登录页改了地址 AI/资料接口仍打到旧地址。 */
-    private static final String KEY_BASE_CLIENT = "base_url";
+    private static final String KEY_BASE = "base_url";
+    /** 旧版本地址键，仅用于读取迁移，写入时只写 base_url。 */
+    private static final String LEGACY_KEY_BASE = "base";
     private static final String KEY_PAIR = "pair";
     private static final String KEY_TOKEN = "token";
     private static final String KEY_PATIENT = "patient_id";
@@ -25,7 +29,16 @@ public final class BackendConfig {
     }
 
     public static String base(Context c) {
-        return prefs(c).getString(KEY_BASE, "");
+        SharedPreferences p = prefs(c);
+        String b = p.getString(KEY_BASE, "");
+        if (b.isEmpty()) {
+            String legacy = p.getString(LEGACY_KEY_BASE, "");
+            if (!legacy.isEmpty()) {
+                b = legacy;
+                p.edit().putString(KEY_BASE, b).remove(LEGACY_KEY_BASE).apply();
+            }
+        }
+        return b;
     }
 
     public static String pair(Context c) {
@@ -44,7 +57,7 @@ public final class BackendConfig {
         String b = base == null ? "" : base.trim();
         prefs(c).edit()
                 .putString(KEY_BASE, b)
-                .putString(KEY_BASE_CLIENT, b)
+                .remove(LEGACY_KEY_BASE)
                 .putString(KEY_PAIR, pair == null ? "" : pair.trim())
                 .apply();
     }

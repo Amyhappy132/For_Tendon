@@ -39,7 +39,8 @@ public final class Main {
         seedDoctors();
         sessions = new Sessions(config.getInt("session.ttlMinutes", 720));
         webDir = base.resolve("web");
-        HttpUtil.setCors(config.get("cors.allowedOrigin", "*"));
+        // 默认不放开跨域；需要跨域时在 config.properties 的 cors.allowedOrigin 里列白名单
+        HttpUtil.setCors(config.get("cors.allowedOrigin", ""));
 
         int port = config.getInt("server.port", 8080);
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);

@@ -1,7 +1,6 @@
 package com.example.tendonai.data;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -71,8 +70,6 @@ public final class BackendClient {
         void done(T value);
     }
 
-    private static final String PREF = "tendonai_backend";
-    private static final String KEY_BASE = "base_url";
     private static final String DEFAULT_BASE = "http://10.0.2.2:8080";
     private static final int TIMEOUT_CONNECT = 4000;
     private static final int TIMEOUT_READ = 6000;
@@ -91,24 +88,16 @@ public final class BackendClient {
     // ============================================================
 
     public static String baseUrl(Context context) {
-        SharedPreferences p = context.getApplicationContext()
-                .getSharedPreferences(PREF, Context.MODE_PRIVATE);
-        String url = p.getString(KEY_BASE, "");
-        // 兼容旧数据：早期版本只写 BackendConfig 的 base 键，或只写本类的 base_url 键。
-        if (url == null || url.trim().isEmpty()) url = BackendConfig.base(context);
+        // 地址只由 BackendConfig 读写（单一键 base_url，旧 base 键在那里迁移）
+        String url = BackendConfig.base(context);
         if (url == null || url.trim().isEmpty()) url = DEFAULT_BASE;
         return normalize(url);
     }
 
     public static void setBaseUrl(Context context, String url) {
         String normalized = normalize(url);
-        context.getApplicationContext()
-                .getSharedPreferences(PREF, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_BASE, normalized)
-                .apply();
-        // 服务端已把「云端咨询」与「局域网设备上报」合并到同一个进程、同一个端口。
-        // 用户只应改一次地址：这里同步给 LanClient，否则手环数据仍发往旧的 8770 主机。
+        // 服务端已把「云端咨询」与「局域网设备上报」合并到同一个进程、同一个端口，
+        // 地址只存一份：BackendConfig.saveServer 同时供 LanClient 使用。
         BackendConfig.saveServer(context, normalized, BackendConfig.pair(context));
     }
 

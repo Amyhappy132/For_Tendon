@@ -10,8 +10,8 @@ import android.content.SharedPreferences;
  * consent_version / consent_at；没有这两个值就不算授权，咨询接口不可用。
  * 这里只保存登录态与授权事实，不保存密码，也不伪造云端身份。
  *
- * 接入真实云端认证后，把 login() 换成服务端登录成功回调再调用即可，
- * UI 层只依赖 isLoggedIn() / consentVersion()。
+ * token 不再单独存放在本类的 SharedPreferences 里：统一由 {@link BackendConfig#token(Context)}
+ * 读写，与局域网登录（LanClient）共用同一个后端会话；token 为空表示本地降级登录，资料只留本机。
  */
 public final class ConsultSession {
 
@@ -23,18 +23,26 @@ public final class ConsultSession {
     private static final String KEY_LOGIN_AT = "login_at";
     private static final String KEY_CONSENT_VER = "consent_version";
     private static final String KEY_CONSENT_AT = "consent_at";
-    private static final String KEY_TOKEN = "token";
+    /** 旧版本存 token 的键，仅用于启动迁移，不再写入。 */
+    private static final String LEGACY_KEY_TOKEN = "token";
     private static final String KEY_NAME = "display_name";
     private static final String KEY_THREAD = "thread_id";
     private static final String KEY_DOCTOR = "doctor_id";
     private static final String KEY_DOCTOR_NAME = "doctor_name";
     private static final String KEY_LAST_MSG = "last_msg_id";
 
+    private final Context app;
     private final SharedPreferences prefs;
 
     private ConsultSession(Context context) {
-        prefs = context.getApplicationContext()
-                .getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        app = context.getApplicationContext();
+        prefs = app.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        // 一次性迁移：旧版本把 token 存在 tendonai_consult；现在统一交给 BackendConfig 保管
+        String legacy = prefs.getString(LEGACY_KEY_TOKEN, "");
+        if (!legacy.isEmpty()) {
+            if (BackendConfig.token(app).isEmpty()) BackendConfig.saveToken(app, legacy);
+            prefs.edit().remove(LEGACY_KEY_TOKEN).apply();
+        }
     }
 
     public static ConsultSession get(Context context) {
@@ -49,9 +57,9 @@ public final class ConsultSession {
         return prefs.getString(KEY_USER, "");
     }
 
-    /** 后端签发的 Bearer token；本地降级登录时为空，资料无法同步。 */
+    /** 后端签发的会话 token（与局域网登录共用同一份）；本地降级登录时为空，资料无法同步。 */
     public String token() {
-        return prefs.getString(KEY_TOKEN, "");
+        return BackendConfig.token(app);
     }
 
     public boolean hasToken() {
@@ -95,8 +103,8 @@ public final class ConsultSession {
     }
 
     /**
-     * 完整登录：同时保存后端 token 与姓名。
-     * token 为空表示后端不可达，本次是本地降级登录，资料只留本机。
+     * 完整登录：保存本机登录态、授权事实与姓名，并把后端 token 写入 BackendConfig。
+     * token 为空表示后端不可达，本次是本地降级登录（会清掉上一次残留的会话 token）。
      */
     public void login(String account, String policyVersion, String token, String name) {
         long now = System.currentTimeMillis();
@@ -105,23 +113,25 @@ public final class ConsultSession {
                 .putLong(KEY_LOGIN_AT, now)
                 .putString(KEY_CONSENT_VER, policyVersion)
                 .putLong(KEY_CONSENT_AT, now)
-                .putString(KEY_TOKEN, token == null ? "" : token)
                 .putString(KEY_NAME, name == null ? "" : name)
                 .apply();
+        if (token == null || token.isEmpty()) BackendConfig.clearToken(app);
+        else BackendConfig.saveToken(app, token);
     }
 
-    /** 退出登录不删除对话，也不撤销已产生的本地消息。 */
+    /** 退出登录不删除对话，也不撤销已产生的本地消息；同时清掉共用的后端会话 token。 */
     public void logout() {
         prefs.edit()
                 .remove(KEY_USER)
                 .remove(KEY_LOGIN_AT)
-                .remove(KEY_TOKEN)
+                .remove(LEGACY_KEY_TOKEN)
                 .remove(KEY_NAME)
                 .remove(KEY_THREAD)
                 .remove(KEY_DOCTOR)
                 .remove(KEY_DOCTOR_NAME)
                 .remove(KEY_LAST_MSG)
                 .apply();
+        BackendConfig.clearToken(app);
     }
 
     // ============================================================
