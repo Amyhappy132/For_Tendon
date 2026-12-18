@@ -13,7 +13,7 @@ import com.example.tendonai.R;
  */
 public class PlanFragment extends Fragment {
 
-    public PlanFragment() {
+/*    public PlanFragment() {
         super(R.layout.fragment_plan);
     }
 
@@ -41,5 +41,5 @@ public class PlanFragment extends Fragment {
 
     private void onStartTraining() {
         // TODO: launch the training session player for today's tasks.
-    }
+    } */
 }
