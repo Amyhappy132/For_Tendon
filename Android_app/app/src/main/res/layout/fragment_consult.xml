@@ -418,12 +418,12 @@
                         android:background="@drawable/bg_thumb_1">
 
                         <ImageView
-                            android:layout_width="28dp"
-                            android:layout_height="28dp"
-                            android:layout_gravity="center"
+                            android:id="@+id/ivArticleThumb1"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
                             android:contentDescription="@string/edu_section_articles"
-                            android:src="@drawable/ic_signal"
-                            app:tint="#99FFFFFF" />
+                            android:scaleType="centerCrop"
+                            android:visibility="gone" />
                     </FrameLayout>
                 </LinearLayout>
 
@@ -485,12 +485,12 @@
                         android:background="@drawable/bg_thumb_2">
 
                         <ImageView
-                            android:layout_width="28dp"
-                            android:layout_height="28dp"
-                            android:layout_gravity="center"
+                            android:id="@+id/ivArticleThumb2"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
                             android:contentDescription="@string/edu_section_articles"
-                            android:src="@drawable/ic_band_product"
-                            app:tint="#99FFFFFF" />
+                            android:scaleType="centerCrop"
+                            android:visibility="gone" />
                     </FrameLayout>
                 </LinearLayout>
 
@@ -552,12 +552,12 @@
                         android:background="@drawable/bg_thumb_3">
 
                         <ImageView
-                            android:layout_width="28dp"
-                            android:layout_height="28dp"
-                            android:layout_gravity="center"
+                            android:id="@+id/ivArticleThumb3"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
                             android:contentDescription="@string/edu_section_articles"
-                            android:src="@drawable/ic_pain"
-                            app:tint="#99FFFFFF" />
+                            android:scaleType="centerCrop"
+                            android:visibility="gone" />
                     </FrameLayout>
                 </LinearLayout>
 
@@ -619,12 +619,12 @@
                         android:background="@drawable/bg_thumb_4">
 
                         <ImageView
-                            android:layout_width="28dp"
-                            android:layout_height="28dp"
-                            android:layout_gravity="center"
+                            android:id="@+id/ivArticleThumb4"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
                             android:contentDescription="@string/edu_section_articles"
-                            android:src="@drawable/ic_training"
-                            app:tint="#99FFFFFF" />
+                            android:scaleType="centerCrop"
+                            android:visibility="gone" />
                     </FrameLayout>
                 </LinearLayout>
             </LinearLayout>

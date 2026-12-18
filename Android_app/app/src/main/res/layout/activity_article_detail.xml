@@ -108,15 +108,17 @@
                 android:layout_width="match_parent"
                 android:layout_height="132dp"
                 android:layout_marginTop="@dimen/space_12"
-                android:background="@drawable/bg_article_cover">
+                android:background="@drawable/bg_article_cover"
+                android:visibility="gone">
 
+                <!-- 无图片时保持 GONE，只有传入真实封面资源才显示 -->
                 <ImageView
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_gravity="center"
+                    android:id="@+id/ivArticleCover"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
                     android:contentDescription="@string/edu_section_articles"
-                    android:src="@drawable/ic_file"
-                    app:tint="#99FFFFFF" />
+                    android:scaleType="centerCrop"
+                    android:visibility="gone" />
             </FrameLayout>
 
             <!-- 正文卡片 -->
