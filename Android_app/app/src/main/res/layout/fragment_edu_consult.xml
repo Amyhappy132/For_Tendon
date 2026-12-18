@@ -2,10 +2,10 @@
 <!--
   科普页（第三页）：上下比例分屏容器
   LinearLayout(根，vertical) → eduScroll 科普区（weight 随分屏比例变化）
-                            → splitHandle 分隔把手（右侧半露「咨询」小窗 quickPanel：
+                            → splitHandle 分隔把手（右侧半露「咨询」小窗 splitToggle：
                               上下拖动调分屏比例并吸附，轻点切换科普/咨询全屏）
-                            → chatPanel 咨询区（weight 随分屏比例变化；
-                              chatExtra 非对话内容可折叠，给消息流与输入栏留空间）
+                            → consultPanel 咨询区（weight 随分屏比例变化；
+                              consultOptions 非对话内容可折叠，给消息流与输入栏留空间）
   登录入口已迁到「我的」页（ProfileFragment）。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -681,25 +681,25 @@
             <View
                 android:layout_width="44dp"
                 android:layout_height="4dp"
-                android:background="@drawable/bg_drag_pill" />
+                android:background="@drawable/bg_split_grip" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_4"
-                android:text="@string/edu_split_hint"
+                android:text="@string/split_handle_hint"
                 android:textColor="@color/text_tertiary"
                 android:textSize="10sp" />
         </LinearLayout>
 
         <!-- 咨询小窗：贴在把手右端、露半个脑袋，本身即把手的一部分 -->
         <LinearLayout
-            android:id="@+id/quickPanel"
+            android:id="@+id/splitToggle"
             android:layout_width="84dp"
             android:layout_height="56dp"
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="-40dp"
-            android:background="@drawable/bg_quick_panel"
+            android:background="@drawable/bg_split_toggle"
             android:elevation="12dp"
             android:gravity="center_horizontal"
             android:orientation="vertical"
@@ -710,18 +710,18 @@
             <ImageView
                 android:layout_width="18dp"
                 android:layout_height="18dp"
-                android:contentDescription="@string/edu_quick_consult"
+                android:contentDescription="@string/split_toggle_desc"
                 android:src="@drawable/ic_consult"
                 app:tint="@color/on_primary" />
 
             <TextView
-                android:id="@+id/tvQuickPanel"
+                android:id="@+id/tvSplitToggle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:gravity="center"
                 android:lineSpacingExtra="0dp"
-                android:text="@string/edu_quick_consult"
+                android:text="@string/split_toggle_to_consult"
                 android:textColor="@color/on_primary"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -730,7 +730,7 @@
 
     <!-- ================= 咨询区：与科普同容器，高度由分屏权重决定 ================= -->
     <LinearLayout
-        android:id="@+id/chatPanel"
+        android:id="@+id/consultPanel"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="0"
@@ -757,7 +757,7 @@
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/btnToggleChatExtra"
+                android:id="@+id/btnToggleConsultOptions"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_pill_outline"
@@ -765,12 +765,12 @@
                 android:paddingTop="@dimen/space_2"
                 android:paddingEnd="@dimen/space_8"
                 android:paddingBottom="@dimen/space_2"
-                android:text="@string/edu_split_expand"
+                android:text="@string/consult_options_expand"
                 android:textColor="@color/primary"
                 android:textSize="11sp" />
 
             <TextView
-                android:id="@+id/btnCloseChat"
+                android:id="@+id/btnCollapseConsult"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="@dimen/space_8"
@@ -786,7 +786,7 @@
 
         <!-- ===== 非对话内容：小咨询窗时整块折叠，给消息流留空间 ===== -->
         <LinearLayout
-            android:id="@+id/chatExtra"
+            android:id="@+id/consultOptions"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
@@ -817,7 +817,7 @@
                     android:textStyle="bold" />
 
                 <TextView
-                    android:id="@+id/tvConsentState"
+                    android:id="@+id/tvConsultConsentState"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/space_2"
@@ -839,7 +839,7 @@
             android:padding="@dimen/space_4">
 
             <TextView
-                android:id="@+id/tabAi"
+                android:id="@+id/tabConsultAi"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -853,7 +853,7 @@
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/tabHuman"
+                android:id="@+id/tabConsultHuman"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -875,7 +875,7 @@
             android:orientation="horizontal">
 
             <TextView
-                android:id="@+id/tvModeHint"
+                android:id="@+id/tvConsultModeHint"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -884,7 +884,7 @@
                 android:textSize="@dimen/text_caption" />
 
             <TextView
-                android:id="@+id/btnTransfer"
+                android:id="@+id/btnTransferHuman"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingStart="@dimen/space_8"
@@ -897,7 +897,7 @@
 
         <!-- 人工问诊：选医生 -->
         <LinearLayout
-            android:id="@+id/doctorBar"
+            android:id="@+id/consultDoctorBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_10"
@@ -913,7 +913,7 @@
             android:visibility="gone">
 
             <TextView
-                android:id="@+id/tvDoctor"
+                android:id="@+id/tvConsultDoctor"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -922,7 +922,7 @@
                 android:textSize="@dimen/text_caption" />
 
             <TextView
-                android:id="@+id/btnPickDoctor"
+                android:id="@+id/btnPickConsultDoctor"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/consult_doctor_pick"
@@ -932,7 +932,7 @@
         </LinearLayout>
 
         <TextView
-            android:id="@+id/tvCloudStatus"
+            android:id="@+id/tvConsultCloudStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_4"
@@ -944,7 +944,7 @@
 
         <!-- ===== AI 快捷问题 ===== -->
         <HorizontalScrollView
-            android:id="@+id/quickBar"
+            android:id="@+id/aiQuickBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_10"
@@ -958,7 +958,7 @@
                 android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/quick1"
+                    android:id="@+id/aiQuick1"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_pill_outline"
@@ -971,7 +971,7 @@
                     android:textSize="@dimen/text_caption" />
 
                 <TextView
-                    android:id="@+id/quick2"
+                    android:id="@+id/aiQuick2"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="@dimen/space_8"
@@ -985,7 +985,7 @@
                     android:textSize="@dimen/text_caption" />
 
                 <TextView
-                    android:id="@+id/quick3"
+                    android:id="@+id/aiQuick3"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="@dimen/space_8"
@@ -1000,11 +1000,11 @@
             </LinearLayout>
         </HorizontalScrollView>
 
-        </LinearLayout><!-- /chatExtra：非对话内容，可折叠 -->
+        </LinearLayout><!-- /consultOptions：非对话内容，可折叠 -->
 
         <!-- ===== 共用消息流 ===== -->
         <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/recyclerChat"
+            android:id="@+id/recyclerMessages"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
@@ -1028,7 +1028,7 @@
             android:paddingBottom="@dimen/space_10">
 
             <EditText
-                android:id="@+id/etMessage"
+                android:id="@+id/etConsultInput"
                 android:layout_width="0dp"
                 android:layout_height="42dp"
                 android:layout_weight="1"
@@ -1043,7 +1043,7 @@
                 android:textSize="@dimen/text_body_sm" />
 
             <ImageButton
-                android:id="@+id/btnSend"
+                android:id="@+id/btnSendConsult"
                 android:layout_width="42dp"
                 android:layout_height="42dp"
                 android:layout_marginStart="@dimen/space_10"

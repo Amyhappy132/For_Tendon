@@ -63,31 +63,32 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 科普页 + 咨询页（上下比例分屏）。
+ * 第三页：科普 + 咨询分屏页。
  *
  * 设计要点：
- *   1. 根 LinearLayout(vertical) 把 eduScroll(科普) 与 chatPanel(咨询) 放进同一个容器，
+ *   1. 根 LinearLayout(vertical) 把 eduScroll(科普) 与 consultPanel(咨询) 放进同一个容器，
  *      两者用 layout_weight 按分屏比例分配高度；中间的 splitHandle 既是分隔条，
- *      也是右端半露的「咨询」小窗 quickPanel：
+ *      也是右端半露的「咨询」小窗 splitToggle：
  *      - 上下拖动把手 → 连续调节科普/咨询比例，松手吸附到四档（纯科普 / 小咨询 / 均衡 / 纯咨询）；
  *      - 轻点把手 → 在科普全屏与咨询全屏之间一键切换；
  *   2. 咨询区非对话内容（标题、AI/人工切换、模式提示、医生栏、云同步状态、快捷问题）
- *      统一收进 chatExtra，小咨询窗时自动折叠，常驻栏提供「展开选项」手动控制，
- *      把空间尽量留给 recyclerChat 与输入栏；
+ *      统一收进 consultOptions，小咨询窗时自动折叠，常驻栏提供「展开选项」手动控制，
+ *      把空间尽量留给 recyclerMessages 与输入栏；
  *   3. 登录（同意上传）入口已迁到「我的」页 ProfileFragment；
  *   4. AI 与人工共用一条消息流，顶部只切换「下一条由谁回复」，
  *      切换时上下文（历史消息）原样保留，"转人工"不会丢对话。
  */
-public class ConsultFragment extends Fragment {
+public class EduConsultFragment extends Fragment {
 
     private static final int MODE_AI = 0;
     private static final int MODE_HUMAN = 1;
+    /** 分屏比例在 SharedPreferences 里的 key；沿用旧值，避免升级后丢失已保存比例。 */
     private static final String PREF_SPLIT_SHARE = "split_chat_share";
 
     private ConsultSession session;
     private ConsultStore store;
     private List<ConsultMessage> messages;
-    private ChatAdapter adapter;
+    private MessageAdapter adapter;
     private int mode = MODE_AI;
     private DeepSeekClient deepSeek;
 
@@ -107,34 +108,34 @@ public class ConsultFragment extends Fragment {
     private static final int SNAP_BALANCED = 2;
     private static final int SNAP_CHAT_ONLY = 3;
 
-    private View chatPanel;
+    private View consultPanel;
     private View eduScroll;
     private View splitRoot;
     private View splitHandle;
-    private View chatExtra;
-    private TextView btnToggleChatExtra;
-    private float chatShare = 0f; // 咨询区占比 0..1
+    private View consultOptions;
+    private TextView btnToggleConsultOptions;
+    private float consultShare = 0f; // 咨询区占比 0..1
     private int splitSnapIndex = SNAP_EDU_ONLY;
-    private boolean chatExtraCollapsed = true;
+    private boolean optionsCollapsed = true;
     private ValueAnimator splitAnimator;
-    private View quickPanel;
-    private TextView tvQuickPanel;
+    private View splitToggle;
+    private TextView tvSplitToggle;
     private LinearLayout videoRow;
     private LinearLayout articleList;
     private TextView tvEduEmpty;
     private EditText etEduSearch;
-    private View quickBar;
-    private View doctorBar;
-    private TextView tabAi;
-    private TextView tabHuman;
-    private TextView tvModeHint;
-    private TextView btnTransfer;
-    private TextView tvCloudStatus;
-    private TextView tvConsentState;
-    private TextView tvDoctor;
-    private TextView btnPickDoctor;
-    private EditText etMessage;
-    private RecyclerView recyclerChat;
+    private View aiQuickBar;
+    private View consultDoctorBar;
+    private TextView tabConsultAi;
+    private TextView tabConsultHuman;
+    private TextView tvConsultModeHint;
+    private TextView btnTransferHuman;
+    private TextView tvConsultCloudStatus;
+    private TextView tvConsultConsentState;
+    private TextView tvConsultDoctor;
+    private TextView btnPickConsultDoctor;
+    private EditText etConsultInput;
+    private RecyclerView recyclerMessages;
 
     /** AI 思考占位气泡（不写入本地存储）；thinkingIndex 指向它在 messages 中的位置。 */
     private static final String[] THINK_DOTS = {"", ".", "..", "..."};
@@ -169,8 +170,8 @@ public class ConsultFragment extends Fragment {
         }
     };
 
-    public ConsultFragment() {
-        super(R.layout.fragment_consult);
+    public EduConsultFragment() {
+        super(R.layout.fragment_edu_consult);
     }
 
     @Override
@@ -184,27 +185,27 @@ public class ConsultFragment extends Fragment {
         splitRoot = view.findViewById(R.id.splitRoot);
         eduScroll = view.findViewById(R.id.eduScroll);
         splitHandle = view.findViewById(R.id.splitHandle);
-        chatPanel = view.findViewById(R.id.chatPanel);
-        chatExtra = view.findViewById(R.id.chatExtra);
-        btnToggleChatExtra = view.findViewById(R.id.btnToggleChatExtra);
-        quickPanel = view.findViewById(R.id.quickPanel);
-        tvQuickPanel = view.findViewById(R.id.tvQuickPanel);
+        consultPanel = view.findViewById(R.id.consultPanel);
+        consultOptions = view.findViewById(R.id.consultOptions);
+        btnToggleConsultOptions = view.findViewById(R.id.btnToggleConsultOptions);
+        splitToggle = view.findViewById(R.id.splitToggle);
+        tvSplitToggle = view.findViewById(R.id.tvSplitToggle);
         videoRow = view.findViewById(R.id.videoRow);
         articleList = view.findViewById(R.id.articleList);
         tvEduEmpty = view.findViewById(R.id.tvEduEmpty);
         etEduSearch = view.findViewById(R.id.etEduSearch);
-        quickBar = view.findViewById(R.id.quickBar);
-        doctorBar = view.findViewById(R.id.doctorBar);
-        tabAi = view.findViewById(R.id.tabAi);
-        tabHuman = view.findViewById(R.id.tabHuman);
-        tvModeHint = view.findViewById(R.id.tvModeHint);
-        btnTransfer = view.findViewById(R.id.btnTransfer);
-        tvCloudStatus = view.findViewById(R.id.tvCloudStatus);
-        tvConsentState = view.findViewById(R.id.tvConsentState);
-        tvDoctor = view.findViewById(R.id.tvDoctor);
-        btnPickDoctor = view.findViewById(R.id.btnPickDoctor);
-        etMessage = view.findViewById(R.id.etMessage);
-        recyclerChat = view.findViewById(R.id.recyclerChat);
+        aiQuickBar = view.findViewById(R.id.aiQuickBar);
+        consultDoctorBar = view.findViewById(R.id.consultDoctorBar);
+        tabConsultAi = view.findViewById(R.id.tabConsultAi);
+        tabConsultHuman = view.findViewById(R.id.tabConsultHuman);
+        tvConsultModeHint = view.findViewById(R.id.tvConsultModeHint);
+        btnTransferHuman = view.findViewById(R.id.btnTransferHuman);
+        tvConsultCloudStatus = view.findViewById(R.id.tvConsultCloudStatus);
+        tvConsultConsentState = view.findViewById(R.id.tvConsultConsentState);
+        tvConsultDoctor = view.findViewById(R.id.tvConsultDoctor);
+        btnPickConsultDoctor = view.findViewById(R.id.btnPickConsultDoctor);
+        etConsultInput = view.findViewById(R.id.etConsultInput);
+        recyclerMessages = view.findViewById(R.id.recyclerMessages);
 
         messages = store.load();
         if (messages.isEmpty()) {
@@ -214,35 +215,35 @@ public class ConsultFragment extends Fragment {
             store.append(welcome);
         }
 
-        adapter = new ChatAdapter(messages);
-        recyclerChat.setLayoutManager(new LinearLayoutManager(requireContext()));
-        recyclerChat.setAdapter(adapter);
-        recyclerChat.scrollToPosition(messages.size() - 1);
+        adapter = new MessageAdapter(messages);
+        recyclerMessages.setLayoutManager(new LinearLayoutManager(requireContext()));
+        recyclerMessages.setAdapter(adapter);
+        recyclerMessages.scrollToPosition(messages.size() - 1);
 
         setupSplitHandle();
-        btnToggleChatExtra.setOnClickListener(v -> applyChatExtraCollapsed(!chatExtraCollapsed));
-        view.findViewById(R.id.btnCloseChat).setOnClickListener(v -> animateSplitTo(0f));
+        btnToggleConsultOptions.setOnClickListener(v -> applyOptionsCollapsed(!optionsCollapsed));
+        view.findViewById(R.id.btnCollapseConsult).setOnClickListener(v -> animateSplitTo(0f));
         setupEduInteractions();
 
-        tabAi.setOnClickListener(v -> switchMode(MODE_AI));
-        tabHuman.setOnClickListener(v -> switchMode(MODE_HUMAN));
-        btnPickDoctor.setOnClickListener(v -> pickDoctor());
-        btnTransfer.setOnClickListener(v -> {
+        tabConsultAi.setOnClickListener(v -> switchMode(MODE_AI));
+        tabConsultHuman.setOnClickListener(v -> switchMode(MODE_HUMAN));
+        btnPickConsultDoctor.setOnClickListener(v -> pickDoctor());
+        btnTransferHuman.setOnClickListener(v -> {
             switchMode(MODE_HUMAN);
             append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_sys_transfer));
         });
 
-        int[] quickIds = {R.id.quick1, R.id.quick2, R.id.quick3};
-        int[] quickTexts = {R.string.consult_quick1, R.string.consult_quick2, R.string.consult_quick3};
-        for (int i = 0; i < quickIds.length; i++) {
-            final String q = getString(quickTexts[i]);
-            view.findViewById(quickIds[i]).setOnClickListener(v -> {
-                etMessage.setText(q);
-                etMessage.setSelection(q.length());
+        int[] aiQuickIds = {R.id.aiQuick1, R.id.aiQuick2, R.id.aiQuick3};
+        int[] aiQuickTexts = {R.string.consult_quick1, R.string.consult_quick2, R.string.consult_quick3};
+        for (int i = 0; i < aiQuickIds.length; i++) {
+            final String q = getString(aiQuickTexts[i]);
+            view.findViewById(aiQuickIds[i]).setOnClickListener(v -> {
+                etConsultInput.setText(q);
+                etConsultInput.setSelection(q.length());
             });
         }
 
-        ((ImageButton) view.findViewById(R.id.btnSend)).setOnClickListener(v -> send());
+        ((ImageButton) view.findViewById(R.id.btnSendConsult)).setOnClickListener(v -> send());
 
         applyModeStyle();
         refreshLoginUi();
@@ -291,10 +292,10 @@ public class ConsultFragment extends Fragment {
 
     /**
      * 分隔把手（含右侧半露「咨询」小窗）手势：
-     * - 上下拖动：按手指位移实时改 eduScroll / chatPanel 的 layout_weight 实现比例分屏；
+     * - 上下拖动：按手指位移实时改 eduScroll / consultPanel 的 layout_weight 实现比例分屏；
      *   松手按「甩动速度 + 最近档位」吸附到 SPLIT_SNAPS 四档。
      * - 轻点（位移 < touchSlop 且速度很小）：科普全屏 ↔ 咨询全屏一键切换。
-     * 只监听条状把手，不与 eduScroll / recyclerChat 自身的上下滚动抢手势。
+     * 只监听条状把手，不与 eduScroll / recyclerMessages 自身的上下滚动抢手势。
      */
     private void setupSplitHandle() {
         final VelocityTracker tracker = VelocityTracker.obtain();
@@ -311,7 +312,7 @@ public class ConsultFragment extends Fragment {
                         tracker.clear();
                         tracker.addMovement(e);
                         startY = e.getRawY();
-                        startShare = chatShare;
+                        startShare = consultShare;
                         tracking = true;
                         return true;
 
@@ -320,7 +321,7 @@ public class ConsultFragment extends Fragment {
                         float available = splitAvailableHeight();
                         if (available <= 0) return true;
                         // 上滑为正：咨询区变高、科普区变矮
-                        setChatShare(startShare + (startY - e.getRawY()) / available);
+                        setConsultShare(startShare + (startY - e.getRawY()) / available);
                         return true;
 
                     case MotionEvent.ACTION_UP:
@@ -337,15 +338,15 @@ public class ConsultFragment extends Fragment {
                             target = SPLIT_SNAPS[splitSnapIndex];
                         } else if (moved < slop && Math.abs(upSpeed) < 100f) {
                             // 轻点把手：在科普全屏与咨询全屏之间切换
-                            target = chatShare >= 0.5f ? 0f : 1f;
+                            target = consultShare >= 0.5f ? 0f : 1f;
                         } else if (upSpeed > 700f) {
                             target = SPLIT_SNAPS[Math.min(SPLIT_SNAPS.length - 1,
-                                    nearestSnapIndex(chatShare) + 1)];
+                                    nearestSnapIndex(consultShare) + 1)];
                         } else if (upSpeed < -700f) {
                             target = SPLIT_SNAPS[Math.max(0,
-                                    nearestSnapIndex(chatShare) - 1)];
+                                    nearestSnapIndex(consultShare) - 1)];
                         } else {
-                            target = SPLIT_SNAPS[nearestSnapIndex(chatShare)];
+                            target = SPLIT_SNAPS[nearestSnapIndex(consultShare)];
                         }
                         animateSplitTo(target);
                         return true;
@@ -363,16 +364,16 @@ public class ConsultFragment extends Fragment {
     }
 
     /** 用 layout_weight 分配高度：科普 (1-share) : 咨询 share，输入框始终留在咨询区底部。 */
-    private void setChatShare(float share) {
-        chatShare = Math.max(0f, Math.min(1f, share));
+    private void setConsultShare(float share) {
+        consultShare = Math.max(0f, Math.min(1f, share));
         LinearLayout.LayoutParams eduLp = (LinearLayout.LayoutParams) eduScroll.getLayoutParams();
-        LinearLayout.LayoutParams chatLp = (LinearLayout.LayoutParams) chatPanel.getLayoutParams();
+        LinearLayout.LayoutParams consultLp = (LinearLayout.LayoutParams) consultPanel.getLayoutParams();
         eduLp.height = 0;
-        chatLp.height = 0;
-        eduLp.weight = 1f - chatShare;
-        chatLp.weight = chatShare;
+        consultLp.height = 0;
+        eduLp.weight = 1f - consultShare;
+        consultLp.weight = consultShare;
         eduScroll.setLayoutParams(eduLp);
-        chatPanel.setLayoutParams(chatLp);
+        consultPanel.setLayoutParams(consultLp);
     }
 
     private int nearestSnapIndex(float share) {
@@ -393,7 +394,7 @@ public class ConsultFragment extends Fragment {
             splitAnimator.cancel();
             splitAnimator = null;
         }
-        float from = chatShare;
+        float from = consultShare;
         if (Math.abs(from - targetShare) < 0.001f) {
             onSplitSettled(targetShare);
             return;
@@ -401,7 +402,7 @@ public class ConsultFragment extends Fragment {
         splitAnimator = ValueAnimator.ofFloat(from, targetShare);
         splitAnimator.setDuration(260L);
         splitAnimator.setInterpolator(new FastOutSlowInInterpolator());
-        splitAnimator.addUpdateListener(a -> setChatShare((float) a.getAnimatedValue()));
+        splitAnimator.addUpdateListener(a -> setConsultShare((float) a.getAnimatedValue()));
         splitAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
@@ -413,27 +414,27 @@ public class ConsultFragment extends Fragment {
 
     /** 吸附完成后同步档位、小窗文字、非对话区折叠状态与消息滚动。 */
     private void onSplitSettled(float share) {
-        setChatShare(share);
+        setConsultShare(share);
         requireContext().getSharedPreferences("tendonai_ui", Context.MODE_PRIVATE)
-                .edit().putFloat(PREF_SPLIT_SHARE, chatShare).apply();
+                .edit().putFloat(PREF_SPLIT_SHARE, consultShare).apply();
         splitSnapIndex = nearestSnapIndex(share);
-        tvQuickPanel.setText(chatShare >= 0.5f
-                ? R.string.edu_quick_back : R.string.edu_quick_consult);
+        tvSplitToggle.setText(consultShare >= 0.5f
+                ? R.string.split_toggle_to_edu : R.string.split_toggle_to_consult);
         // 只要不是「纯咨询」全屏，就自动折叠非对话内容，把分屏空间留给对话；
         // 仍可用常驻栏的「展开/折叠选项」手动覆盖。
-        applyChatExtraCollapsed(splitSnapIndex < SNAP_CHAT_ONLY);
-        if (chatShare > 0f) {
+        applyOptionsCollapsed(splitSnapIndex < SNAP_CHAT_ONLY);
+        if (consultShare > 0f) {
             refreshLoginUi();
-            recyclerChat.scrollToPosition(messages.size() - 1);
+            recyclerMessages.scrollToPosition(messages.size() - 1);
         }
     }
 
     /** 折叠/展开咨询区除消息流与输入栏之外的全部内容。 */
-    private void applyChatExtraCollapsed(boolean collapsed) {
-        chatExtraCollapsed = collapsed;
-        chatExtra.setVisibility(collapsed ? View.GONE : View.VISIBLE);
-        btnToggleChatExtra.setText(collapsed
-                ? R.string.edu_split_expand : R.string.edu_split_collapse);
+    private void applyOptionsCollapsed(boolean collapsed) {
+        optionsCollapsed = collapsed;
+        consultOptions.setVisibility(collapsed ? View.GONE : View.VISIBLE);
+        btnToggleConsultOptions.setText(collapsed
+                ? R.string.consult_options_expand : R.string.consult_options_collapse);
     }
 
     /** 登录入口在「我的」页：未登录时引导过去，不在这里弹登录框。 */
@@ -445,14 +446,14 @@ public class ConsultFragment extends Fragment {
     }
 
     private void refreshLoginUi() {
-        if (session == null || tvCloudStatus == null) return;
+        if (session == null || tvConsultCloudStatus == null) return;
         if (session.isLoggedIn()) {
-            tvConsentState.setText(getString(R.string.consult_consent_fmt,
+            tvConsultConsentState.setText(getString(R.string.consult_consent_fmt,
                     timeText(session.consentAt())));
         } else {
-            tvConsentState.setText("");
+            tvConsultConsentState.setText("");
         }
-        tvCloudStatus.setText(ConsultCloud.syncStatusRes(requireContext(), session));
+        tvConsultCloudStatus.setText(ConsultCloud.syncStatusRes(requireContext(), session));
         refreshDoctorBar();
     }
 
@@ -461,13 +462,13 @@ public class ConsultFragment extends Fragment {
     // ============================================================
 
     private void refreshDoctorBar() {
-        if (tvDoctor == null) return;
+        if (tvConsultDoctor == null) return;
         String name = session.doctorName();
         long thread = session.threadId();
-        tvDoctor.setText(thread > 0 && !name.isEmpty()
+        tvConsultDoctor.setText(thread > 0 && !name.isEmpty()
                 ? getString(R.string.consult_doctor_fmt, name, getString(R.string.consult_sender_human))
                 : getString(R.string.consult_doctor_none));
-        btnPickDoctor.setText(thread > 0 ? R.string.consult_doctor_change : R.string.consult_doctor_pick);
+        btnPickConsultDoctor.setText(thread > 0 ? R.string.consult_doctor_change : R.string.consult_doctor_pick);
     }
 
     private void pickDoctor() {
@@ -565,7 +566,7 @@ public class ConsultFragment extends Fragment {
      *
      * 这里采用「遍历静态子 View + android:tag 携带标题」的方式，而不是 RecyclerView：
      * 科普内容是固定的 4 个视频卡片 + 4 篇文章行，数量少、布局各异（横滑卡片 / 左文右图列表），
-     * 静态 XML 更直观。每个卡片/行在 fragment_consult.xml 中写了
+     * 静态 XML 更直观。每个卡片/行在 fragment_edu_consult.xml 中写了
      * android:tag="@string/edu_video_x_title" 或 "@string/edu_article_x_title"，
      * 点击时直接读 v.getTag() 就知道点的是哪一条，无需为每条各写一个 id 和监听器。
      *
@@ -735,17 +736,17 @@ public class ConsultFragment extends Fragment {
     }
 
     private void applyModeStyle() {
-        if (tabAi == null) return;
+        if (tabConsultAi == null) return;
         boolean ai = mode == MODE_AI;
-        styleTab(tabAi, ai);
-        styleTab(tabHuman, !ai);
+        styleTab(tabConsultAi, ai);
+        styleTab(tabConsultHuman, !ai);
         boolean liveHuman = !ai && session.hasToken();
-        tvModeHint.setText(ai ? R.string.consult_hint_ai
+        tvConsultModeHint.setText(ai ? R.string.consult_hint_ai
                 : (liveHuman ? R.string.consult_hint_human_live : R.string.consult_hint_human));
-        etMessage.setHint(ai ? R.string.consult_input_hint_ai : R.string.consult_input_hint_human);
-        quickBar.setVisibility(ai ? View.VISIBLE : View.GONE);
-        btnTransfer.setVisibility(ai ? View.VISIBLE : View.GONE);
-        doctorBar.setVisibility(ai ? View.GONE : View.VISIBLE);
+        etConsultInput.setHint(ai ? R.string.consult_input_hint_ai : R.string.consult_input_hint_human);
+        aiQuickBar.setVisibility(ai ? View.VISIBLE : View.GONE);
+        btnTransferHuman.setVisibility(ai ? View.VISIBLE : View.GONE);
+        consultDoctorBar.setVisibility(ai ? View.GONE : View.VISIBLE);
     }
 
     private void styleTab(TextView v, boolean selected) {
@@ -763,7 +764,7 @@ public class ConsultFragment extends Fragment {
     }
 
     private void send() {
-        String text = etMessage.getText().toString().trim();
+        String text = etConsultInput.getText().toString().trim();
         if (text.isEmpty()) {
             toast(R.string.consult_err_empty);
             return;
@@ -777,7 +778,7 @@ public class ConsultFragment extends Fragment {
             return;
         }
 
-        etMessage.setText("");
+        etConsultInput.setText("");
         append(ConsultMessage.SENDER_ME, text);
 
         if (mode == MODE_AI) {
@@ -938,7 +939,7 @@ public class ConsultFragment extends Fragment {
         thinkingIndex = messages.size() - 1;
         thinkingPhase = 0;
         adapter.notifyItemInserted(thinkingIndex);
-        recyclerChat.scrollToPosition(thinkingIndex);
+        recyclerMessages.scrollToPosition(thinkingIndex);
         thinkingHandler.removeCallbacks(thinkingTask);
         thinkingHandler.postDelayed(thinkingTask, 450L);
     }
@@ -974,7 +975,7 @@ public class ConsultFragment extends Fragment {
         messages.add(m);
         store.append(m);
         adapter.notifyItemInserted(messages.size() - 1);
-        recyclerChat.scrollToPosition(messages.size() - 1);
+        recyclerMessages.scrollToPosition(messages.size() - 1);
     }
 
     private void toast(int res) {
@@ -994,13 +995,13 @@ public class ConsultFragment extends Fragment {
     // 消息列表
     // ============================================================
 
-    private static class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.VH> {
+    private static class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.VH> {
 
         private final List<ConsultMessage> data;
         private final SimpleDateFormat timeFmt =
                 new SimpleDateFormat("HH:mm", Locale.CHINA);
 
-        ChatAdapter(List<ConsultMessage> data) {
+        MessageAdapter(List<ConsultMessage> data) {
             this.data = data;
         }
 

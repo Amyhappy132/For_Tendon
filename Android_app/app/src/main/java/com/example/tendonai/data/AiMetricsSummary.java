@@ -6,7 +6,7 @@ import java.util.Locale;
 /**
  * 把 MetricsStore 的真实腕带数据整理成大模型可读的中文摘要。
  *
- * 咨询页（ConsultFragment）与首页 AI 建议（HomeAiAdvice）共用这一份文本，
+ * 咨询页（EduConsultFragment）与首页 AI 建议（HomeAiAdvice）共用这一份文本，
  * 保证两处交给模型的今日负荷 / 角度 / 姿态数据口径一致。
  */
 public final class AiMetricsSummary {

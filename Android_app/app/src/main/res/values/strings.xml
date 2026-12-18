@@ -674,18 +674,19 @@
     <string name="profile_footer">资料随登录授权上传，仅用于咨询建议、风险评估与医生端参考。</string>
     <string name="profile_avatar">头像</string>
 
-    <!-- ===== 科普页（第三页：视频横滑 + 文章列表 + 悬浮咨询入口） ===== -->
+    <!-- ===== 科普+咨询分屏页（第三页）：科普区、分屏把手、咨询区 ===== -->
     <string name="edu_title">健康科普</string>
     <string name="edu_subtitle">科学护腕，从每天的小习惯开始</string>
     <string name="edu_search_hint">搜索视频或文章…</string>
     <string name="edu_section_videos">科普视频</string>
     <string name="edu_section_articles">科普文章</string>
     <string name="edu_more">更多 ›</string>
-    <string name="edu_quick_consult">咨\n询</string>
-    <string name="edu_quick_back">科\n普</string>
-    <string name="edu_split_hint">上下拖动分屏 · 点击切换</string>
-    <string name="edu_split_expand">展开选项</string>
-    <string name="edu_split_collapse">折叠选项</string>
+    <string name="split_toggle_to_consult">咨\n询</string>
+    <string name="split_toggle_to_edu">科\n普</string>
+    <string name="split_handle_hint">上下拖动分屏 · 点击切换</string>
+    <string name="split_toggle_desc">切换科普与咨询分屏</string>
+    <string name="consult_options_expand">展开选项</string>
+    <string name="consult_options_collapse">折叠选项</string>
     <string name="edu_empty">没有找到相关内容</string>
     <string name="edu_disclaimer">科普内容仅供参考，不能替代医生诊断；疼痛持续或加重请及时就医。</string>
     <string name="edu_login_first">请先到「我的」页登录并同意数据上传</string>

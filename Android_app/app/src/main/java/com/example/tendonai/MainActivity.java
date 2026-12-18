@@ -10,7 +10,7 @@ import com.example.tendonai.data.DeviceReporter;
 import com.example.tendonai.data.MetricsStore;
 import com.example.tendonai.fragment.BandFragment;
 import com.example.tendonai.fragment.CommandFragment;
-import com.example.tendonai.fragment.ConsultFragment;
+import com.example.tendonai.fragment.EduConsultFragment;
 import com.example.tendonai.fragment.HomeFragment;
 import com.example.tendonai.fragment.ProfileFragment;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -20,7 +20,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView;
  *
  * 导航顺序：首页 / 理疗 / 手环连接 / 咨询 / 我的
  *   - 原第 2 位「指令发送」现为「理疗」；
- *   - 第 4 位「咨询」为科普页（视频 + 文章 + 悬浮咨询浮层，AI / 人工同一会话）；
+ *   - 第 4 位「咨询」为科普 + 咨询分屏页（上部科普视频/文章、下部咨询区，AI / 人工同一会话）；
  *   - 最右「我的」承载登录（同意上传）与个人资料同步。
  *
  * 这里只负责切页面 + 把 MetricsStore 挂到 BLE 上，
@@ -42,7 +42,7 @@ public class MainActivity extends AppCompatActivity {
         // 把指标仓库挂到 BLE 上：不管当前在哪个 Tab，都能持续累加 jointDeg
         MetricsStore.get(this).attach();
 
-        // 上次已接入局域网主机：直接恢复 1Hz 上报，不用再进咨询页触发一次
+        // 上次已接入局域网主机：直接恢复 1Hz 上报，不用再进科普+咨询页触发一次
         DeviceReporter.get(this).start();
 
         bottomNav = findViewById(R.id.bottom_nav);
@@ -106,7 +106,7 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 咨询浮层未登录时，跳到「我的」页的登录入口。 */
+    /** 科普+咨询页的咨询区未登录时，跳到「我的」页的登录入口。 */
     public void openProfileTab() {
         if (bottomNav != null) {
             bottomNav.setSelectedItemId(R.id.nav_profile);
@@ -126,7 +126,7 @@ public class MainActivity extends AppCompatActivity {
             fragment = BandFragment.newInstance(openPickerOnBand);
             openPickerOnBand = false;
         } else if (itemId == R.id.nav_consult) {
-            fragment = new ConsultFragment();
+            fragment = new EduConsultFragment();
         } else if (itemId == R.id.nav_profile) {
             fragment = new ProfileFragment();
         } else {

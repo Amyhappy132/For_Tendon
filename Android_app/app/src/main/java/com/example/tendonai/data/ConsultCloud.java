@@ -23,7 +23,7 @@ import java.util.concurrent.Executors;
  *   requestAi()    → 换成云端模型 HTTP 请求，把 Agent 答案与 metricsSummary 作为上下文；
  *   requestHuman() → 换成人工坐席/IM 的发送接口；
  *   syncStatus()   → 后端接通后返回已同步状态。
- * 调用方（ConsultFragment）不需要改动。
+ * 调用方（EduConsultFragment）不需要改动。
  */
 public final class ConsultCloud {
 
