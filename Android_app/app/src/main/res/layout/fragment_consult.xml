@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   科普页（第三页）：
-  FrameLayout 根 → ScrollView 主内容（顶部固定栏 + 科普视频横滑 + 科普文章列表）
-                → chatPanel 咨询对话浮层（点右侧悬浮「咨询」打开，保留原有全部聊天 ID）
-                → quickPanel 悬浮小方块（marginEnd=-40dp，露半个脑袋）
+  CoordinatorLayout 根 → ScrollView 主内容（顶部固定栏 + 科普视频横滑 + 科普文章列表）
+                      → chatPanel 咨询抽屉（BottomSheetBehavior：收起 / 半屏 / 全屏三档，
+                        从顶部拖动条上下拖，与 recyclerChat 嵌套滚动自动协调）
+                      → quickPanel 悬浮小方块（收起态可见，点开半屏抽屉；marginEnd=-40dp，露半个脑袋）
   登录入口已迁到「我的」页（ProfileFragment）。
 -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -651,15 +652,31 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- ================= 咨询对话浮层：点悬浮「咨询」打开 ================= -->
+    <!-- ================= 咨询抽屉：三档高度吸附（收起 / 半屏 / 全屏） ================= -->
     <LinearLayout
         android:id="@+id/chatPanel"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/bg_app"
-        android:elevation="4dp"
+        android:layout_gravity="bottom"
+        android:background="@drawable/bg_sheet"
+        android:elevation="8dp"
         android:orientation="vertical"
         android:visibility="gone">
+
+        <!-- ===== 顶部拖动条：视觉抓手，上下拖动切换三档 ===== -->
+        <FrameLayout
+            android:id="@+id/chatDragHandle"
+            android:layout_width="match_parent"
+            android:layout_height="24dp"
+            android:clickable="true"
+            android:focusable="true">
+
+            <View
+                android:layout_width="40dp"
+                android:layout_height="4dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_drag_pill" />
+        </FrameLayout>
 
         <!-- ===== 头部 + 授权状态 ===== -->
         <LinearLayout
@@ -967,4 +984,4 @@
             android:textSize="14sp"
             android:textStyle="bold" />
     </LinearLayout>
-</FrameLayout>
+</androidx.coordinatorlayout.widget.CoordinatorLayout>

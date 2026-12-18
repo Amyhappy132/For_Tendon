@@ -1,5 +1,8 @@
 package com.example.tendonai.fragment;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.Editable;
@@ -8,7 +11,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.ImageButton;
@@ -19,8 +25,10 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -58,8 +66,10 @@ import java.util.Locale;
  * 科普页 + 咨询对话浮层。
  *
  * 设计要点：
- *   1. 主页面按 FrameLayout(根) + ScrollView(顶部栏 / 科普视频横滑 / 科普文章列表)
- *      + 悬浮「咨询」小方块组织；点小方块打开 chatPanel，AI / 人工对话完整保留；
+ *   1. 主页面按 CoordinatorLayout(根) + ScrollView(顶部栏 / 科普视频横滑 / 科普文章列表)
+ *      + chatPanel 咨询抽屉（顶部拖动条上下拖，收起 / 半屏 / 全屏三档高度吸附，
+ *        按可见高度伸缩而非平移，保证输入框在半屏时也固定在可见区底部）
+ *      + 悬浮「咨询」小方块组织；点小方块打开抽屉，AI / 人工对话完整保留；
  *   2. 登录（同意上传）入口已迁到「我的」页 ProfileFragment；
  *   3. AI 与人工共用一条消息流，顶部只切换「下一条由谁回复」，
  *      切换时上下文（历史消息）原样保留，"转人工"不会丢对话。
@@ -85,7 +95,16 @@ public class ConsultFragment extends Fragment {
             + "3) 出现持续剧痛、麻木、红肿发热时，明确建议尽快就医；"
             + "4) 中文回答，简洁分点，避免夸大。";
 
+    /** 咨询抽屉三档：收起 / 半屏 / 全屏（按可见高度吸附，输入框始终可见）。 */
+    private static final int SHEET_HIDDEN = 0;
+    private static final int SHEET_HALF = 1;
+    private static final int SHEET_FULL = 2;
+
     private View chatPanel;
+    private int sheetState = SHEET_HIDDEN;
+    private int sheetMaxHeight;
+    private int sheetHalfHeight;
+    private ValueAnimator sheetAnimator;
     private View quickPanel;
     private TextView tvQuickPanel;
     private LinearLayout videoRow;
@@ -183,7 +202,8 @@ public class ConsultFragment extends Fragment {
         recyclerChat.setAdapter(adapter);
         recyclerChat.scrollToPosition(messages.size() - 1);
 
-        quickPanel.setOnClickListener(v -> toggleChat(chatPanel.getVisibility() != View.VISIBLE));
+        setupChatSheet();
+        quickPanel.setOnClickListener(v -> toggleChat(true));
         view.findViewById(R.id.btnCloseChat).setOnClickListener(v -> toggleChat(false));
         setupEduInteractions();
 
@@ -237,22 +257,174 @@ public class ConsultFragment extends Fragment {
         pollHandler.removeCallbacks(pollTask);
         thinkingHandler.removeCallbacks(thinkingTask);
         thinkingIndex = -1;
+        if (sheetAnimator != null) sheetAnimator.cancel();
         // 释放 DeepSeek 的线程池，避免离开页面后还挂着连接
         if (deepSeek != null) deepSeek.shutdown();
         super.onDestroyView();
     }
 
     // ============================================================
-    // 悬浮「咨询」切换
+    // 咨询抽屉：顶部拖动条上下拖 + 收起 / 半屏 / 全屏三档吸附
     // ============================================================
 
-    private void toggleChat(boolean open) {
-        chatPanel.setVisibility(open ? View.VISIBLE : View.GONE);
-        tvQuickPanel.setText(open ? R.string.edu_quick_back : R.string.edu_quick_consult);
-        if (open) {
+    /**
+     * 绑定顶部拖动条的手势。
+     *
+     * 之所以改高度（CoordinatorLayout.LayoutParams.height）而不是平移整块全高面板：
+     * 原生 BottomSheetBehavior 以 translationY 下移面板，半屏时底部的输入框会被推到屏幕外；
+     * 直接改可见高度后，LinearLayout 内的 recyclerChat(weight=1) 自动伸缩，
+     * 输入栏始终钉在可见区域底部，拖拽手感与三档吸附保持一致。
+     * 只监听拖动条，不与 recyclerChat 自身的上下滚动抢手势。
+     */
+    private void setupChatSheet() {
+        View handle = requireView().findViewById(R.id.chatDragHandle);
+        final VelocityTracker tracker = VelocityTracker.obtain();
+        handle.setOnTouchListener(new View.OnTouchListener() {
+            private float startY;
+            private int startHeight;
+            private boolean tracking;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                ensureSheetMetrics();
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        if (sheetAnimator != null) sheetAnimator.cancel();
+                        tracker.clear();
+                        tracker.addMovement(e);
+                        startY = e.getRawY();
+                        startHeight = currentSheetHeight();
+                        tracking = true;
+                        return true;
+
+                    case MotionEvent.ACTION_MOVE:
+                        tracker.addMovement(e);
+                        int delta = (int) (startY - e.getRawY()); // 上滑为正
+                        chatPanel.setVisibility(View.VISIBLE);
+                        setSheetHeight(startHeight + delta);
+                        return true;
+
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (!tracking) return true;
+                        tracking = false;
+                        tracker.addMovement(e);
+                        tracker.computeCurrentVelocity(1000);
+                        float upSpeed = -tracker.getYVelocity(); // 上滑为正
+                        int h = currentSheetHeight();
+                        int target;
+                        if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                            target = sheetTargetHeight(sheetState);
+                        } else if (Math.abs(startY - e.getRawY())
+                                < ViewConfiguration.get(requireContext()).getScaledTouchSlop()
+                                && Math.abs(upSpeed) < 100f) {
+                            // 轻点拖动条：半屏 ↔ 全屏快速切换
+                            target = sheetState == SHEET_FULL ? sheetHalfHeight : sheetMaxHeight;
+                        } else if (upSpeed > 700f) {
+                            target = sheetMaxHeight;
+                        } else if (upSpeed < -700f) {
+                            target = h <= sheetHalfHeight * 1.15f ? 0 : sheetHalfHeight;
+                        } else {
+                            target = nearestSheetHeight(h);
+                        }
+                        int nextState = target == 0 ? SHEET_HIDDEN
+                                : (target == sheetMaxHeight ? SHEET_FULL : SHEET_HALF);
+                        applySheetState(nextState);
+                        return true;
+
+                    default:
+                        return false;
+                }
+            }
+        });
+
+        // 等布局完成后再量父容器高度，初始保持收起
+        chatPanel.post(() -> {
+            ensureSheetMetrics();
+            setSheetHeight(0);
+            chatPanel.setVisibility(View.GONE);
+        });
+    }
+
+    private void ensureSheetMetrics() {
+        if (sheetMaxHeight > 0) return;
+        View parent = (View) chatPanel.getParent();
+        sheetMaxHeight = parent != null ? parent.getHeight() : 0;
+        if (sheetMaxHeight <= 0) {
+            sheetMaxHeight = requireContext().getResources().getDisplayMetrics().heightPixels;
+        }
+        sheetHalfHeight = (int) (sheetMaxHeight * 0.62f);
+    }
+
+    private int currentSheetHeight() {
+        return chatPanel.getLayoutParams().height;
+    }
+
+    private void setSheetHeight(int height) {
+        CoordinatorLayout.LayoutParams lp = (CoordinatorLayout.LayoutParams) chatPanel.getLayoutParams();
+        lp.height = Math.max(0, Math.min(height, sheetMaxHeight));
+        chatPanel.setLayoutParams(lp);
+    }
+
+    private int sheetTargetHeight(int state) {
+        if (state == SHEET_FULL) return sheetMaxHeight;
+        if (state == SHEET_HALF) return sheetHalfHeight;
+        return 0;
+    }
+
+    /** 无快速甩动时，按离哪个档位更近吸附；下拖约三成即收起、上拖约半程即全屏。 */
+    private int nearestSheetHeight(int h) {
+        if (h < sheetHalfHeight * 0.72f) return 0;
+        if (h > sheetHalfHeight + (sheetMaxHeight - sheetHalfHeight) * 0.45f) return sheetMaxHeight;
+        return sheetHalfHeight;
+    }
+
+    private void animateSheetTo(int target, Runnable onEnd) {
+        if (sheetAnimator != null) {
+            sheetAnimator.cancel();
+            sheetAnimator = null;
+        }
+        int from = currentSheetHeight();
+        if (from == target) {
+            if (onEnd != null) onEnd.run();
+            return;
+        }
+        sheetAnimator = ValueAnimator.ofInt(from, target);
+        sheetAnimator.setDuration(260L);
+        sheetAnimator.setInterpolator(new FastOutSlowInInterpolator());
+        sheetAnimator.addUpdateListener(a -> setSheetHeight((int) a.getAnimatedValue()));
+        sheetAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (onEnd != null) onEnd.run();
+            }
+        });
+        sheetAnimator.start();
+    }
+
+    private void applySheetState(int state) {
+        ensureSheetMetrics();
+        sheetState = state;
+        if (state == SHEET_HIDDEN) {
+            quickPanel.setVisibility(View.GONE);
+            animateSheetTo(0, () -> {
+                chatPanel.setVisibility(View.GONE);
+                quickPanel.setVisibility(View.VISIBLE);
+                tvQuickPanel.setText(R.string.edu_quick_consult);
+            });
+        } else {
+            chatPanel.setVisibility(View.VISIBLE);
+            quickPanel.setVisibility(View.GONE);
+            tvQuickPanel.setText(R.string.edu_quick_back);
+            animateSheetTo(sheetTargetHeight(state), null);
             refreshLoginUi();
             recyclerChat.scrollToPosition(messages.size() - 1);
         }
+    }
+
+    /** 打开到半屏（可继续上拖全屏、下拖收起），或收起抽屉露出完整科普页。 */
+    private void toggleChat(boolean open) {
+        applySheetState(open ? SHEET_HALF : SHEET_HIDDEN);
     }
 
     /** 登录入口在「我的」页：未登录时引导过去，不在这里弹登录框。 */
