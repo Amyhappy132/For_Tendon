@@ -28,7 +28,7 @@ public final class MemoryAuthStore implements AuthStore {
     public MemoryAuthStore() {
         // 便于直接试用 App 登录接口
         apps.put("patient@tendonai.cn",
-                new AppUser(ids.getAndIncrement(), "patient@tendonai.cn",
+                new AppUser(ids.getAndIncrement(), "patient",
                         Password.hash("123456"), "演示患者"));
     }
 
