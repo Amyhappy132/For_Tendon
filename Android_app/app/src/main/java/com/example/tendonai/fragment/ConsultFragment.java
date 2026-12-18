@@ -1,5 +1,6 @@
 package com.example.tendonai.fragment;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -23,6 +24,7 @@ import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.example.tendonai.ArticleDetailActivity;
 import com.example.tendonai.BuildConfig;
 import com.example.tendonai.MainActivity;
 import com.example.tendonai.R;
@@ -385,8 +387,7 @@ public class ConsultFragment extends Fragment {
         for (int i = 0; i < articleList.getChildCount(); i++) {
             final View row = articleList.getChildAt(i);
             if (!(row.getTag() instanceof String)) continue; // 跳过 1dp 分隔线
-            row.setOnClickListener(v -> showDetail(String.valueOf(row.getTag()),
-                    articleDetail((String) row.getTag())));
+            row.setOnClickListener(v -> openArticle(String.valueOf(row.getTag())));
         }
         requireView().findViewById(R.id.btnMoreVideos).setOnClickListener(v -> showMoreDialog(true));
         requireView().findViewById(R.id.btnMoreArticles).setOnClickListener(v -> showMoreDialog(false));
@@ -436,12 +437,18 @@ public class ConsultFragment extends Fragment {
         for (int i = 0; i < titles.length; i++) items[i] = getString(titles[i]);
         new AlertDialog.Builder(requireContext())
                 .setTitle(videos ? R.string.edu_section_videos : R.string.edu_section_articles)
-                .setItems(items, (d, which) -> showDetail(items[which],
-                        videos ? videoDetail(items[which]) : articleDetail(items[which])))
+                .setItems(items, (d, which) -> {
+                    if (videos) {
+                        showDetail(items[which], videoDetail(items[which]));
+                    } else {
+                        openArticle(items[which]);
+                    }
+                })
                 .setNegativeButton(R.string.consult_cancel, null)
                 .show();
     }
 
+    /** 视频详情沿用轻量弹窗；文章走全屏 LinearLayout 详情页。 */
     private void showDetail(String title, String body) {
         new AlertDialog.Builder(requireContext())
                 .setTitle(title)
@@ -455,6 +462,30 @@ public class ConsultFragment extends Fragment {
         if (getString(R.string.edu_video_2_title).equals(title)) return getString(R.string.edu_video_2_desc);
         if (getString(R.string.edu_video_3_title).equals(title)) return getString(R.string.edu_video_3_desc);
         return getString(R.string.edu_video_4_desc);
+    }
+
+    /** 打开文章全屏详情页，带上标题、日期/阅读量、摘要与正文。 */
+    private void openArticle(String title) {
+        Intent i = new Intent(requireContext(), ArticleDetailActivity.class);
+        i.putExtra(ArticleDetailActivity.EXTRA_TITLE, title);
+        i.putExtra(ArticleDetailActivity.EXTRA_META, articleMeta(title));
+        i.putExtra(ArticleDetailActivity.EXTRA_SUMMARY, articleSummary(title));
+        i.putExtra(ArticleDetailActivity.EXTRA_BODY, articleDetail(title));
+        startActivity(i);
+    }
+
+    private String articleSummary(String title) {
+        if (getString(R.string.edu_article_1_title).equals(title)) return getString(R.string.edu_article_1_summary);
+        if (getString(R.string.edu_article_2_title).equals(title)) return getString(R.string.edu_article_2_summary);
+        if (getString(R.string.edu_article_3_title).equals(title)) return getString(R.string.edu_article_3_summary);
+        return getString(R.string.edu_article_4_summary);
+    }
+
+    private String articleMeta(String title) {
+        if (getString(R.string.edu_article_1_title).equals(title)) return getString(R.string.edu_article_1_meta);
+        if (getString(R.string.edu_article_2_title).equals(title)) return getString(R.string.edu_article_2_meta);
+        if (getString(R.string.edu_article_3_title).equals(title)) return getString(R.string.edu_article_3_meta);
+        return getString(R.string.edu_article_4_meta);
     }
 
     private String articleDetail(String title) {

@@ -6,6 +6,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -55,6 +56,8 @@ public class ProfileFragment extends Fragment {
     private ProfileStore store;
     private UserProfile profile;
 
+    private View cardProfileAccount;
+    private ImageView ivAccountChevron;
     private TextView tvProfileName;
     private TextView tvProfileAccount;
     private TextView tvProfileState;
@@ -90,6 +93,8 @@ public class ProfileFragment extends Fragment {
         session = ConsultSession.get(requireContext());
         store = ProfileStore.get(requireContext());
 
+        cardProfileAccount = view.findViewById(R.id.cardProfileAccount);
+        ivAccountChevron = view.findViewById(R.id.ivAccountChevron);
         tvProfileName = view.findViewById(R.id.tvProfileName);
         tvProfileAccount = view.findViewById(R.id.tvProfileAccount);
         tvProfileState = view.findViewById(R.id.tvProfileState);
@@ -121,6 +126,9 @@ public class ProfileFragment extends Fragment {
         chipHandUnset.setOnClickListener(v -> setHand(UserProfile.UNSET));
 
         btnSaveProfile.setOnClickListener(v -> save());
+        cardProfileAccount.setOnClickListener(v -> {
+            if (!session.isLoggedIn()) showLoginDialog();
+        });
         btnProfileLogin.setOnClickListener(v -> showLoginDialog());
         btnProfileLogout.setOnClickListener(v -> logout());
 
@@ -180,6 +188,9 @@ public class ProfileFragment extends Fragment {
         boolean logged = session.isLoggedIn();
         btnProfileLogin.setVisibility(logged ? View.GONE : View.VISIBLE);
         btnProfileLogout.setVisibility(logged ? View.VISIBLE : View.GONE);
+        ivAccountChevron.setVisibility(logged ? View.GONE : View.VISIBLE);
+        cardProfileAccount.setClickable(!logged);
+        cardProfileAccount.setFocusable(!logged);
         tvProfileAccount.setText(logged ? session.user() : getString(R.string.profile_account_guest));
         tvProfileState.setText(logged
                 ? (session.hasToken() ? R.string.profile_state_logged : R.string.profile_state_offline)
@@ -323,6 +334,15 @@ public class ProfileFragment extends Fragment {
         serverRow.setOnClickListener(v -> showServerDialog(() ->
                 serverRow.setText(getString(R.string.consult_server_fmt,
                         BackendClient.baseUrl(requireContext())))));
+
+        TextView btnToggleAdvanced = body.findViewById(R.id.btnToggleAdvanced);
+        View advancedLanBox = body.findViewById(R.id.advancedLanBox);
+        btnToggleAdvanced.setOnClickListener(v -> {
+            boolean open = advancedLanBox.getVisibility() != View.VISIBLE;
+            advancedLanBox.setVisibility(open ? View.VISIBLE : View.GONE);
+            btnToggleAdvanced.setText(open
+                    ? R.string.consult_lan_advanced_hide : R.string.consult_lan_advanced);
+        });
 
         CheckBox lanBox = body.findViewById(R.id.cbLan);
         EditText lanHost = body.findViewById(R.id.etLanHost);

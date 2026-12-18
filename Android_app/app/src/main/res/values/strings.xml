@@ -162,7 +162,7 @@
     <string name="all_items">全部</string>
 
     <!-- ===== Band connection (手环连接) ===== -->
-    <string name="nav_band">手环连接</string>
+    <string name="nav_band">设备连接</string>
     <string name="band_title">设备</string>
     <string name="band_sub">ESP32-C3 装置</string>
     <string name="band_sub_online">ESP32-C3 装置 · 已连接</string>
@@ -557,9 +557,11 @@
     <string name="consult_login_note">登录会写入云端授权记录；后端不可达时退回本地登录，资料暂存本机。</string>
 
     <!-- 局域网主机（可选）：与患者端/医生端/管理端共用同一个 wristguard.db -->
+    <string name="consult_lan_advanced">高级：同步腕带数据到电脑 ▾</string>
+    <string name="consult_lan_advanced_hide">收起高级设置 ▴</string>
     <string name="consult_lan_label">同时上报腕带数据到服务器（与医生端共用数据）</string>
     <string name="consult_lan_host_hint">服务器地址，如 192.168.0.102:8080</string>
-    <string name="consult_lan_pair_hint">6 位配对码（管理端界面可见）</string>
+    <string name="consult_lan_pair_hint">6 位配对码（可留空，仅旧版管理端需要）</string>
     <string name="consult_lan_need_host">请填写服务器地址，如 192.168.0.102:8080</string>
     <string name="consult_lan_ok_fmt">已接入局域网主机 %1$s，腕带数据将实时同步</string>
     <string name="consult_lan_fail_fmt">局域网主机接入失败：%1$s（不影响本机咨询）</string>
@@ -685,6 +687,9 @@
     <string name="edu_disclaimer">科普内容仅供参考，不能替代医生诊断；疼痛持续或加重请及时就医。</string>
     <string name="edu_login_first">请先到「我的」页登录并同意数据上传</string>
     <string name="edu_detail_hint">点击条目可查看详情</string>
+    <string name="edu_detail_back">返回科普页</string>
+    <string name="edu_detail_body">正文</string>
+    <string name="edu_detail_empty">暂无正文内容</string>
 
     <string name="edu_video_1_title">腱鞘炎的日常预防：三个护腕动作</string>
     <string name="edu_video_1_dur">03:25</string>

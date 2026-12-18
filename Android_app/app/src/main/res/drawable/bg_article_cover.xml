@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 文章详情封面：走 @color 引用，日间/夜间自动换色 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="135"
+        android:endColor="@color/primary"
+        android:startColor="@color/accent_green"
+        android:type="linear" />
+    <corners android:radius="@dimen/card_radius_sm" />
+</shape>

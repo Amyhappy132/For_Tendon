@@ -38,12 +38,15 @@
             android:textColor="@color/text_secondary"
             android:textSize="@dimen/text_caption" />
 
-        <!-- ===== 账号卡 ===== -->
+        <!-- ===== 账号卡：未登录时整卡可点，直接弹出登录界面 ===== -->
         <LinearLayout
+            android:id="@+id/cardProfileAccount"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_12"
-            android:background="@drawable/bg_card_white"
+            android:background="@drawable/bg_card_clickable"
+            android:clickable="true"
+            android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:padding="@dimen/space_16">
@@ -86,6 +89,15 @@
                     android:textColor="@color/text_secondary"
                     android:textSize="@dimen/text_caption" />
             </LinearLayout>
+
+            <ImageView
+                android:id="@+id/ivAccountChevron"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_marginStart="@dimen/space_8"
+                android:contentDescription="@string/profile_login_action"
+                android:src="@drawable/ic_chevron_right"
+                app:tint="@color/primary" />
 
             <Button
                 android:id="@+id/btnProfileLogout"
