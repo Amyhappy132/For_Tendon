@@ -690,6 +690,8 @@
     <string name="edu_detail_back">返回科普页</string>
     <string name="edu_detail_body">正文</string>
     <string name="edu_detail_empty">暂无正文内容</string>
+    <string name="edu_video_intro">视频简介</string>
+    <string name="edu_video_pending">视频资源待接入 · 以下为文字讲解</string>
 
     <string name="edu_video_1_title">腱鞘炎的日常预防：三个护腕动作</string>
     <string name="edu_video_1_dur">03:25</string>

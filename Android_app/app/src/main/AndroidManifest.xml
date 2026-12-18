@@ -66,6 +66,12 @@
             android:exported="false"
             android:screenOrientation="portrait" />
 
+        <!-- ===== 科普视频全屏详情 / Video detail ===== -->
+        <activity
+            android:name=".VideoDetailActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
     </application>
 
 </manifest>

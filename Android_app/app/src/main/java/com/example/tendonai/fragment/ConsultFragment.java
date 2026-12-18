@@ -27,6 +27,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.example.tendonai.ArticleDetailActivity;
 import com.example.tendonai.BuildConfig;
 import com.example.tendonai.MainActivity;
+import com.example.tendonai.VideoDetailActivity;
 import com.example.tendonai.R;
 import com.example.tendonai.ai.ChatMessage;
 import com.example.tendonai.ai.DeepSeekClient;
@@ -378,19 +379,40 @@ public class ConsultFragment extends Fragment {
     // 科普内容：搜索 / 更多 / 详情
     // ============================================================
 
+    /**
+     * 一次性给科普页的所有可点击区域绑定事件。
+     *
+     * 这里采用「遍历静态子 View + android:tag 携带标题」的方式，而不是 RecyclerView：
+     * 科普内容是固定的 4 个视频卡片 + 4 篇文章行，数量少、布局各异（横滑卡片 / 左文右图列表），
+     * 静态 XML 更直观。每个卡片/行在 fragment_consult.xml 中写了
+     * android:tag="@string/edu_video_x_title" 或 "@string/edu_article_x_title"，
+     * 点击时直接读 v.getTag() 就知道点的是哪一条，无需为每条各写一个 id 和监听器。
+     *
+     * 绑定的入口共四类：
+     *   1. 视频卡片 → 全屏 VideoDetailActivity（原为轻量弹窗）
+     *   2. 文章行   → 全屏 ArticleDetailActivity
+     *   3. "更多 ›" → 弹窗列出全部标题，再跳对应详情页
+     *   4. 搜索框   → 文本变化即实时调用 filterEdu()
+     */
     private void setupEduInteractions() {
+        // 1) 横滑视频卡片：LinearLayout 默认不可点，setOnClickListener 会自动置 clickable=true
         for (int i = 0; i < videoRow.getChildCount(); i++) {
             final View card = videoRow.getChildAt(i);
-            card.setOnClickListener(v -> showDetail(String.valueOf(card.getTag()),
-                    videoDetail((String) card.getTag())));
+            card.setOnClickListener(v -> openVideo(String.valueOf(card.getTag())));
         }
+
+        // 2) 文章列表行：XML 中行与行之间夹着 1dp 分隔线（没有 String tag），需跳过
         for (int i = 0; i < articleList.getChildCount(); i++) {
             final View row = articleList.getChildAt(i);
-            if (!(row.getTag() instanceof String)) continue; // 跳过 1dp 分隔线
+            if (!(row.getTag() instanceof String)) continue; // 跳过分隔线
             row.setOnClickListener(v -> openArticle(String.valueOf(row.getTag())));
         }
+
+        // 3) 区块右侧「更多 ›」：videos=true 走视频列表，false 走文章列表
         requireView().findViewById(R.id.btnMoreVideos).setOnClickListener(v -> showMoreDialog(true));
         requireView().findViewById(R.id.btnMoreArticles).setOnClickListener(v -> showMoreDialog(false));
+
+        // 4) 搜索框：只关心 afterTextChanged，实时过滤；trim() 去掉首尾空格
         etEduSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -400,10 +422,26 @@ public class ConsultFragment extends Fragment {
         });
     }
 
-    /** 按标题关键词过滤视频卡片和文章行；分隔线跟随上一行显隐。 */
+    /**
+     * 按标题关键词实时过滤视频卡片与文章行，并维护空状态提示。
+     *
+     * 规则：
+     *   - 关键词为空（key.isEmpty()）时全部显示，等价于"重置筛选"；
+     *   - 匹配使用 toLowerCase(Locale.CHINA) 做不区分大小写的 contains，
+     *     既兼容英文/数字（如 03:25），也避免默认 Locale 在部分语言下大小写异常；
+     *   - 视频卡片按自身 tag（标题）独立显隐；
+     *   - 文章列表是"行 + 1dp 分隔线"交替排列，分隔线没有 String tag，
+     *     用 prevHit 记录上一行是否命中：只有上一行显示时才显示分隔线，
+     *     这样不会出现"筛掉一行后留下一条孤立横线"；
+     *   - shown 统计最终可见条目数，为 0 时显示 tvEduEmpty，否则隐藏。
+     *
+     * @param q 搜索框输入（已 trim），空字符串表示不过滤
+     */
     private void filterEdu(String q) {
         String key = q.toLowerCase(Locale.CHINA);
         int shown = 0;
+
+        // 视频横滑区：每个卡片独立判断
         for (int i = 0; i < videoRow.getChildCount(); i++) {
             View card = videoRow.getChildAt(i);
             boolean hit = key.isEmpty() || String.valueOf(card.getTag())
@@ -411,6 +449,8 @@ public class ConsultFragment extends Fragment {
             card.setVisibility(hit ? View.VISIBLE : View.GONE);
             if (hit) shown++;
         }
+
+        // 文章列表区：行与分隔线交替，分隔线跟随上一行显隐
         boolean prevHit = false;
         for (int i = 0; i < articleList.getChildCount(); i++) {
             View child = articleList.getChildAt(i);
@@ -424,6 +464,8 @@ public class ConsultFragment extends Fragment {
             prevHit = hit;
             if (hit) shown++;
         }
+
+        // 视频与文章均无命中时，给出"没有找到相关内容"提示
         tvEduEmpty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
     }
 
@@ -439,7 +481,7 @@ public class ConsultFragment extends Fragment {
                 .setTitle(videos ? R.string.edu_section_videos : R.string.edu_section_articles)
                 .setItems(items, (d, which) -> {
                     if (videos) {
-                        showDetail(items[which], videoDetail(items[which]));
+                        openVideo(items[which]);
                     } else {
                         openArticle(items[which]);
                     }
@@ -448,16 +490,23 @@ public class ConsultFragment extends Fragment {
                 .show();
     }
 
-    /** 视频详情沿用轻量弹窗；文章走全屏 LinearLayout 详情页。 */
-    private void showDetail(String title, String body) {
-        new AlertDialog.Builder(requireContext())
-                .setTitle(title)
-                .setMessage(body + "\n\n" + getString(R.string.edu_disclaimer))
-                .setPositiveButton(R.string.consult_cancel, null)
-                .show();
+    /** 打开视频全屏详情页，带上标题、时长与简介；后续可直接追加 EXTRA_VIDEO_URL / EXTRA_POSTER_RES。 */
+    private void openVideo(String title) {
+        Intent i = new Intent(requireContext(), VideoDetailActivity.class);
+        i.putExtra(VideoDetailActivity.EXTRA_TITLE, title);
+        i.putExtra(VideoDetailActivity.EXTRA_META, videoMeta(title));
+        i.putExtra(VideoDetailActivity.EXTRA_DESC, videoDesc(title));
+        startActivity(i);
     }
 
-    private String videoDetail(String title) {
+    private String videoMeta(String title) {
+        if (getString(R.string.edu_video_1_title).equals(title)) return getString(R.string.edu_video_1_dur);
+        if (getString(R.string.edu_video_2_title).equals(title)) return getString(R.string.edu_video_2_dur);
+        if (getString(R.string.edu_video_3_title).equals(title)) return getString(R.string.edu_video_3_dur);
+        return getString(R.string.edu_video_4_dur);
+    }
+
+    private String videoDesc(String title) {
         if (getString(R.string.edu_video_1_title).equals(title)) return getString(R.string.edu_video_1_desc);
         if (getString(R.string.edu_video_2_title).equals(title)) return getString(R.string.edu_video_2_desc);
         if (getString(R.string.edu_video_3_title).equals(title)) return getString(R.string.edu_video_3_desc);
