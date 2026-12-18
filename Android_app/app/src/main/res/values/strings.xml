@@ -671,4 +671,51 @@
     <string name="profile_server_note">模拟器用 10.0.2.2 指向电脑；真机填电脑局域网 IP（如 http://192.168.1.10:8080）。保存资料时一起生效。</string>
     <string name="profile_footer">资料随登录授权上传，仅用于咨询建议、风险评估与医生端参考。</string>
     <string name="profile_avatar">头像</string>
+
+    <!-- ===== 科普页（第三页：视频横滑 + 文章列表 + 悬浮咨询入口） ===== -->
+    <string name="edu_title">健康科普</string>
+    <string name="edu_subtitle">科学护腕，从每天的小习惯开始</string>
+    <string name="edu_search_hint">搜索视频或文章…</string>
+    <string name="edu_section_videos">科普视频</string>
+    <string name="edu_section_articles">科普文章</string>
+    <string name="edu_more">更多 ›</string>
+    <string name="edu_quick_consult">咨\n询</string>
+    <string name="edu_quick_back">科\n普</string>
+    <string name="edu_empty">没有找到相关内容</string>
+    <string name="edu_disclaimer">科普内容仅供参考，不能替代医生诊断；疼痛持续或加重请及时就医。</string>
+    <string name="edu_login_first">请先到「我的」页登录并同意数据上传</string>
+    <string name="edu_detail_hint">点击条目可查看详情</string>
+
+    <string name="edu_video_1_title">腱鞘炎的日常预防：三个护腕动作</string>
+    <string name="edu_video_1_dur">03:25</string>
+    <string name="edu_video_1_desc">通过腕部背伸牵伸、拇指放松与前臂旋转，缓解长时间重复动作带来的肌腱负担。每个动作 10 次，每小时做一组。</string>
+    <string name="edu_video_2_title">腕带佩戴位置与松紧怎么调</string>
+    <string name="edu_video_2_dur">05:12</string>
+    <string name="edu_video_2_desc">传感器贴合腕背、避开骨突，松紧以能插入一指为宜；过紧会影响血液循环，过松则容易晃动影响角度读数。</string>
+    <string name="edu_video_3_title">办公桌前的手腕中立位</string>
+    <string name="edu_video_3_dur">02:40</string>
+    <string name="edu_video_3_desc">键盘与鼠标齐平、前臂自然平放，避免长时间尺偏或背伸；每工作 40 分钟起身活动 2 分钟。</string>
+    <string name="edu_video_4_title">热敷与冷敷：什么时候用哪个</string>
+    <string name="edu_video_4_dur">04:08</string>
+    <string name="edu_video_4_desc">急性红肿疼痛期优先冷敷，每次 10 分钟；慢性僵硬酸胀可温热敷 15 分钟，皮肤破损或感觉异常时停用。</string>
+
+    <string name="edu_article_1_title">手腕负荷指数是怎么算出来的？</string>
+    <string name="edu_article_1_summary">结合关节屈伸角度、高负荷时长与佩戴时间，把一天的腕部负担折算成 0–100 的直观分值。</string>
+    <string name="edu_article_1_meta">2026-12-18 · 3.2k</string>
+    <string name="edu_article_1_desc">负荷指数以腕部屈伸角超过 30° 的累计时间为主要权重，并叠加过度屈曲（>45°）与前臂姿态偏离。分值越高，说明肌腱持续受力越久，需要更早安排休息与牵伸。</string>
+
+    <string name="edu_article_2_title">前臂侧偏和俯仰，为什么也要看</string>
+    <string name="edu_article_2_summary">手腕不痛但总是酸？可能是前臂长期处于尺偏、旋转的不良姿态。</string>
+    <string name="edu_article_2_meta">2026-12-17 · 1.8k</string>
+    <string name="edu_article_2_desc">打字、握鼠标时前臂若持续侧偏或俯仰，腕部肌腱会在非中立位被拉扯，即使屈伸角度不大也会累积疲劳。把姿态合理占比保持在较高水平，比单纯减少活动量更有效。</string>
+
+    <string name="edu_article_3_title">出现麻木和夜间痛，该注意什么</string>
+    <string name="edu_article_3_summary">麻木、放射痛与晨僵是需要留意的信号，别只靠休息硬扛。</string>
+    <string name="edu_article_3_meta">2026-12-16 · 956</string>
+    <string name="edu_article_3_desc">若出现持续麻木、手指无力、夜间痛醒或局部明显红肿发热，建议尽快到医院手外科或康复科评估，由医生判断是否需要支具固定或进一步检查。</string>
+
+    <string name="edu_article_4_title">康复训练：循序渐进的三阶段</string>
+    <string name="edu_article_4_summary">从无痛范围内的轻柔活动，到等长收缩，再到耐力恢复，别一开始就猛练。</string>
+    <string name="edu_article_4_meta">2026-12-15 · 742</string>
+    <string name="edu_article_4_desc">第一阶段以休息和轻柔牵伸为主；疼痛减轻后做不引起疼痛的等长收缩；最后逐步恢复日常握力与耐力。任何动作引发锐痛都应立刻停止。</string>
 </resources>

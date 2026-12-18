@@ -20,8 +20,8 @@ import com.google.android.material.bottomnavigation.BottomNavigationView;
  *
  * 导航顺序：首页 / 理疗 / 手环连接 / 咨询 / 我的
  *   - 原第 2 位「指令发送」现为「理疗」；
- *   - 第 4 位「数据」改成「咨询」（登录 + AI / 人工同一会话）；
- *   - 最右新增「我的」，用于编辑姓名等个人资料并同步云端。
+ *   - 第 4 位「咨询」为科普页（视频 + 文章 + 悬浮咨询浮层，AI / 人工同一会话）；
+ *   - 最右「我的」承载登录（同意上传）与个人资料同步。
  *
  * 这里只负责切页面 + 把 MetricsStore 挂到 BLE 上，
  * 业务数据全部由各 Fragment 从 MetricsStore 取。
@@ -106,10 +106,10 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 「我的」页未登录时点「去登录」，直接落到咨询页的登录入口。 */
-    public void openConsultTab() {
+    /** 咨询浮层未登录时，跳到「我的」页的登录入口。 */
+    public void openProfileTab() {
         if (bottomNav != null) {
-            bottomNav.setSelectedItemId(R.id.nav_consult);
+            bottomNav.setSelectedItemId(R.id.nav_profile);
         }
     }
 

@@ -1,35 +1,44 @@
 package com.example.tendonai.fragment;
 
 import android.os.Bundle;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 
-import com.example.tendonai.MainActivity;
 import com.example.tendonai.R;
 import com.example.tendonai.data.BackendClient;
+import com.example.tendonai.data.BackendConfig;
 import com.example.tendonai.data.ConsultCloud;
+import com.example.tendonai.data.ConsultMessage;
 import com.example.tendonai.data.ConsultSession;
+import com.example.tendonai.data.ConsultStore;
+import com.example.tendonai.data.DeviceReporter;
+import com.example.tendonai.data.LanClient;
 import com.example.tendonai.data.ProfileStore;
 import com.example.tendonai.data.UserProfile;
 
+import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
 /**
- * 「我的」页：编辑个人资料并同步云端。
+ * 「我的」页：登录（同意上传）+ 编辑个人资料并同步云端。
  *
  * 数据流向：
  *   填写 → 先存本机（未登录也能用）→ 已登录且有 token 时 POST /api/user/profile；
  *   进入页面时若已登录，会从云端拉一次最新资料覆盖表单（避免多设备各改一半）。
+ *   登录入口也从原来的咨询页迁到这里：登录即记录上传授权。
  *
  * 姓名是唯一必填项；性别/年龄/身高/体重/惯用手可空，
  * 空值以 0 上传，后端不会替用户编默认值。
@@ -112,8 +121,7 @@ public class ProfileFragment extends Fragment {
         chipHandUnset.setOnClickListener(v -> setHand(UserProfile.UNSET));
 
         btnSaveProfile.setOnClickListener(v -> save());
-        btnProfileLogin.setOnClickListener(v ->
-                ((MainActivity) requireActivity()).openConsultTab());
+        btnProfileLogin.setOnClickListener(v -> showLoginDialog());
         btnProfileLogout.setOnClickListener(v -> logout());
 
         loadLocal();
@@ -277,13 +285,220 @@ public class ProfileFragment extends Fragment {
     }
 
     private void logout() {
-        ConsultCloud.resetAgentMemory(requireContext(), session.user());
-        session.logout();
+        final android.content.Context appCtx = requireContext().getApplicationContext();
+        ConsultCloud.resetAgentMemory(appCtx, session.user());
+        DeviceReporter.get(appCtx).stop();
+        // LanClient.logout 会发网络请求，必须在后台线程执行
+        new Thread(() -> {
+            try {
+                LanClient.logout(appCtx);
+            } finally {
+                if (isAdded()) requireActivity().runOnUiThread(() -> {
+                    session.logout();
+                    pulledFor = "";
+                    loadLocal();
+                    refreshAccountUi();
+                    tvSyncState.setText("");
+                    Toast.makeText(requireContext(), R.string.profile_logout_ok,
+                            Toast.LENGTH_SHORT).show();
+                });
+            }
+        }, "wg-logout").start();
+    }
+
+    // ============================================================
+    // 登录 / 授权（原咨询页入口已迁到这里）
+    // ============================================================
+
+    private void showLoginDialog() {
+        View body = LayoutInflater.from(requireContext())
+                .inflate(R.layout.dialog_login, null);
+        EditText account = body.findViewById(R.id.etAccount);
+        EditText password = body.findViewById(R.id.etPassword);
+        CheckBox agree = body.findViewById(R.id.cbConsent);
+
+        TextView serverRow = body.findViewById(R.id.tvServer);
+        serverRow.setText(getString(R.string.consult_server_fmt,
+                BackendClient.baseUrl(requireContext())));
+        serverRow.setOnClickListener(v -> showServerDialog(() ->
+                serverRow.setText(getString(R.string.consult_server_fmt,
+                        BackendClient.baseUrl(requireContext())))));
+
+        CheckBox lanBox = body.findViewById(R.id.cbLan);
+        EditText lanHost = body.findViewById(R.id.etLanHost);
+        EditText lanPair = body.findViewById(R.id.etLanPair);
+        String lanBase = BackendConfig.base(requireContext());
+        if (lanBase.isEmpty()) lanBase = BackendClient.baseUrl(requireContext());
+        lanHost.setText(lanBase);
+        lanPair.setText(BackendConfig.pair(requireContext()));
+        lanBox.setChecked(BackendConfig.configured(requireContext()));
+        lanBox.setOnCheckedChangeListener((b, checked) -> {
+            int vis = checked ? View.VISIBLE : View.GONE;
+            lanHost.setVisibility(vis);
+            lanPair.setVisibility(vis);
+        });
+        int lanVis = lanBox.isChecked() ? View.VISIBLE : View.GONE;
+        lanHost.setVisibility(lanVis);
+        lanPair.setVisibility(lanVis);
+
+        AlertDialog dialog = new AlertDialog.Builder(requireContext())
+                .setTitle(R.string.consult_login_title)
+                .setView(body)
+                .setNegativeButton(R.string.consult_cancel, null)
+                .setPositiveButton(R.string.consult_login_agree, null)
+                .create();
+
+        dialog.setOnShowListener(d -> {
+            Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            Button negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+            positive.setBackgroundResource(R.drawable.bg_button_primary);
+            positive.setTextColor(ContextCompat.getColor(requireContext(), R.color.on_primary));
+            int pad = getResources().getDimensionPixelSize(R.dimen.space_10);
+            positive.setPadding(pad, 0, pad, 0);
+            negative.setTextColor(ContextCompat.getColor(requireContext(), R.color.primary));
+            positive.setOnClickListener(v -> {
+                String a = account.getText().toString().trim();
+                String pw = password.getText().toString();
+                if (a.isEmpty()) {
+                    Toast.makeText(requireContext(), R.string.consult_err_account,
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (pw.isEmpty()) {
+                    Toast.makeText(requireContext(), R.string.consult_err_password,
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (!agree.isChecked()) {
+                    Toast.makeText(requireContext(), R.string.consult_err_consent,
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                positive.setEnabled(false);
+                positive.setText(R.string.consult_logging_in);
+                BackendClient.loginAsync(requireContext(), a, pw, r -> {
+                    if (r.ok) {
+                        session.login(a, ConsultSession.POLICY_VERSION, r.token, r.name);
+                        connectLanIfNeeded(lanBox, lanHost, lanPair, a, pw);
+                    } else if (r.offline) {
+                        session.login(a, ConsultSession.POLICY_VERSION, "", "");
+                        connectLanIfNeeded(lanBox, lanHost, lanPair, a, pw);
+                    }
+                    if (!isAdded()) return;
+                    positive.setEnabled(true);
+                    positive.setText(R.string.consult_login_agree);
+                    if (r.ok) {
+                        dialog.dismiss();
+                        afterLogin(true);
+                    } else if (r.offline) {
+                        dialog.dismiss();
+                        afterLogin(false);
+                    } else {
+                        Toast.makeText(requireContext(),
+                                r.error.isEmpty() ? getString(R.string.consult_login_fail) : r.error,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            });
+        });
+        dialog.show();
+    }
+
+    private void afterLogin(boolean online) {
         pulledFor = "";
         loadLocal();
         refreshAccountUi();
-        tvSyncState.setText("");
-        Toast.makeText(requireContext(), R.string.profile_logout_ok, Toast.LENGTH_SHORT).show();
+        pullFromCloud();
+        ConsultStore.get(requireContext()).append(new ConsultMessage(
+                ConsultMessage.SENDER_SYSTEM,
+                getString(online ? R.string.consult_login_ok : R.string.consult_login_offline)));
+        Toast.makeText(requireContext(),
+                online ? R.string.consult_login_ok : R.string.consult_login_offline,
+                Toast.LENGTH_SHORT).show();
+    }
+
+    /** 可选：把账号与腕带检测数据同步到局域网 PC 主机，与医生端/管理端共用一份库。 */
+    private void connectLanIfNeeded(CheckBox box, EditText hostInput, EditText pairInput,
+                                    String account, String password) {
+        if (box == null || !box.isChecked()) return;
+        final String base = normalizeLanBase(hostInput.getText().toString());
+        final String pair = pairInput.getText().toString().trim();
+        if (base.isEmpty()) {
+            appendSystem(getString(R.string.consult_lan_need_host));
+            return;
+        }
+        BackendConfig.saveServer(requireContext(), base, pair);
+        final android.content.Context ctx = requireContext().getApplicationContext();
+
+        new Thread(() -> {
+            String err = null;
+            try {
+                LanClient.Resp r = LanClient.loginOrRegister(ctx, account, password);
+                if (!r.ok()) {
+                    err = r.msg();
+                } else {
+                    LanClient.Resp me = LanClient.me(ctx);
+                    if (me.ok()) {
+                        String pid = me.patient().optString("id", "");
+                        if (!pid.isEmpty()) BackendConfig.savePatient(ctx, pid);
+                    }
+                }
+            } catch (IOException e) {
+                err = e.getMessage() == null ? "网络不可达" : e.getMessage();
+            }
+            final String ferr = err;
+            if (!isAdded()) return;
+            requireActivity().runOnUiThread(() -> {
+                if (ferr == null) {
+                    appendSystem(getString(R.string.consult_lan_ok_fmt,
+                            BackendConfig.base(requireContext())));
+                    DeviceReporter.get(requireContext()).start();
+                } else {
+                    appendSystem(getString(R.string.consult_lan_fail_fmt, ferr));
+                }
+            });
+        }, "wg-lan-login").start();
+    }
+
+    private static String normalizeLanBase(String s) {
+        if (s == null) return "";
+        String v = s.trim();
+        if (v.isEmpty()) return "";
+        String scheme = v.startsWith("https://") ? "https://" : "http://";
+        String host = v.replaceFirst("^https?://", "").replaceAll("/+$", "");
+        if (host.isEmpty()) return "";
+        boolean hasPort = host.matches(".*:\\d+$");
+        return scheme + host + (hasPort ? "" : ":8080");
+    }
+
+    private void showServerDialog(Runnable after) {
+        EditText input = new EditText(requireContext());
+        input.setText(BackendClient.baseUrl(requireContext()));
+        input.setHint(R.string.consult_server_hint);
+        input.setSelection(input.getText().length());
+        int pad = getResources().getDimensionPixelSize(R.dimen.space_20);
+        input.setPadding(pad, pad, pad, pad);
+
+        new AlertDialog.Builder(requireContext())
+                .setTitle(R.string.consult_server_title)
+                .setView(input)
+                .setMessage(R.string.consult_server_note)
+                .setNegativeButton(R.string.consult_cancel, null)
+                .setPositiveButton(R.string.consult_login_save, (d, w) -> {
+                    String url = input.getText().toString().trim();
+                    if (url.isEmpty()) return;
+                    BackendClient.setBaseUrl(requireContext(), url);
+                    etServerUrl.setText(url);
+                    Toast.makeText(requireContext(), R.string.consult_server_saved,
+                            Toast.LENGTH_SHORT).show();
+                    if (after != null) after.run();
+                })
+                .show();
+    }
+
+    private void appendSystem(String text) {
+        ConsultStore.get(requireContext())
+                .append(new ConsultMessage(ConsultMessage.SENDER_SYSTEM, text));
     }
 
     // ============================================================

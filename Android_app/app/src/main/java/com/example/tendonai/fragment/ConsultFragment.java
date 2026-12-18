@@ -1,14 +1,14 @@
 package com.example.tendonai.fragment;
 
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
@@ -24,6 +24,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.tendonai.BuildConfig;
+import com.example.tendonai.MainActivity;
 import com.example.tendonai.R;
 import com.example.tendonai.ai.ChatMessage;
 import com.example.tendonai.ai.DeepSeekClient;
@@ -36,7 +37,6 @@ import com.example.tendonai.data.ConsultMessage;
 import com.example.tendonai.data.ConsultSession;
 import com.example.tendonai.data.ConsultStore;
 import com.example.tendonai.data.DailyRecord;
-import com.example.tendonai.data.DeviceReporter;
 import com.example.tendonai.data.LanClient;
 import com.example.tendonai.data.Metrics;
 import com.example.tendonai.data.MetricsStore;
@@ -52,13 +52,14 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 咨询页（替换原数据页）。
+ * 科普页 + 咨询对话浮层。
  *
  * 设计要点：
- *   1. 登录 = 同意上传：只有勾选授权后才写入登录态与授权记录；
- *   2. AI 与人工共用一条消息流，顶部只切换「下一条由谁回复」，
- *      切换时上下文（历史消息）原样保留，"转人工"不会丢对话；
- *   3. 云端尚未接入时如实显示本机状态，AI 回复明确标注为本地智能建议。
+ *   1. 主页面按 FrameLayout(根) + ScrollView(顶部栏 / 科普视频横滑 / 科普文章列表)
+ *      + 悬浮「咨询」小方块组织；点小方块打开 chatPanel，AI / 人工对话完整保留；
+ *   2. 登录（同意上传）入口已迁到「我的」页 ProfileFragment；
+ *   3. AI 与人工共用一条消息流，顶部只切换「下一条由谁回复」，
+ *      切换时上下文（历史消息）原样保留，"转人工"不会丢对话。
  */
 public class ConsultFragment extends Fragment {
 
@@ -81,8 +82,13 @@ public class ConsultFragment extends Fragment {
             + "3) 出现持续剧痛、麻木、红肿发热时，明确建议尽快就医；"
             + "4) 中文回答，简洁分点，避免夸大。";
 
-    private View cardLogin;
-    private View cardAccount;
+    private View chatPanel;
+    private View quickPanel;
+    private TextView tvQuickPanel;
+    private LinearLayout videoRow;
+    private LinearLayout articleList;
+    private TextView tvEduEmpty;
+    private EditText etEduSearch;
     private View quickBar;
     private View doctorBar;
     private TextView tabAi;
@@ -90,7 +96,6 @@ public class ConsultFragment extends Fragment {
     private TextView tvModeHint;
     private TextView btnTransfer;
     private TextView tvCloudStatus;
-    private TextView tvAccount;
     private TextView tvConsentState;
     private TextView tvDoctor;
     private TextView btnPickDoctor;
@@ -142,8 +147,13 @@ public class ConsultFragment extends Fragment {
         store = ConsultStore.get(requireContext());
         deepSeek = new DeepSeekClient();
 
-        cardLogin = view.findViewById(R.id.cardLogin);
-        cardAccount = view.findViewById(R.id.cardAccount);
+        chatPanel = view.findViewById(R.id.chatPanel);
+        quickPanel = view.findViewById(R.id.quickPanel);
+        tvQuickPanel = view.findViewById(R.id.tvQuickPanel);
+        videoRow = view.findViewById(R.id.videoRow);
+        articleList = view.findViewById(R.id.articleList);
+        tvEduEmpty = view.findViewById(R.id.tvEduEmpty);
+        etEduSearch = view.findViewById(R.id.etEduSearch);
         quickBar = view.findViewById(R.id.quickBar);
         doctorBar = view.findViewById(R.id.doctorBar);
         tabAi = view.findViewById(R.id.tabAi);
@@ -151,7 +161,6 @@ public class ConsultFragment extends Fragment {
         tvModeHint = view.findViewById(R.id.tvModeHint);
         btnTransfer = view.findViewById(R.id.btnTransfer);
         tvCloudStatus = view.findViewById(R.id.tvCloudStatus);
-        tvAccount = view.findViewById(R.id.tvAccount);
         tvConsentState = view.findViewById(R.id.tvConsentState);
         tvDoctor = view.findViewById(R.id.tvDoctor);
         btnPickDoctor = view.findViewById(R.id.btnPickDoctor);
@@ -171,25 +180,10 @@ public class ConsultFragment extends Fragment {
         recyclerChat.setAdapter(adapter);
         recyclerChat.scrollToPosition(messages.size() - 1);
 
-        view.findViewById(R.id.btnLogin).setOnClickListener(v -> showLoginDialog());
-        view.findViewById(R.id.btnLogout).setOnClickListener(v -> {
-            final android.content.Context appCtx = requireContext().getApplicationContext();
-            ConsultCloud.resetAgentMemory(appCtx, session.user());
-            // 先停局域网上报并撤销主机会话，再清本地登录态
-            DeviceReporter.get(appCtx).stop();
-            // LanClient.logout 会发网络请求，不能在主线程调（NetworkOnMainThreadException 会直接崩）
-            new Thread(() -> {
-                try {
-                    LanClient.logout(appCtx);
-                } finally {
-                    if (isAdded()) requireActivity().runOnUiThread(() -> {
-                        session.logout();
-                        refreshLoginUi();
-                        toast(R.string.consult_logout_ok);
-                    });
-                }
-            }, "wg-logout").start();
-        });
+        quickPanel.setOnClickListener(v -> toggleChat(chatPanel.getVisibility() != View.VISIBLE));
+        view.findViewById(R.id.btnCloseChat).setOnClickListener(v -> toggleChat(false));
+        setupEduInteractions();
+
         tabAi.setOnClickListener(v -> switchMode(MODE_AI));
         tabHuman.setOnClickListener(v -> switchMode(MODE_HUMAN));
         btnPickDoctor.setOnClickListener(v -> pickDoctor());
@@ -222,6 +216,7 @@ public class ConsultFragment extends Fragment {
     public void onResume() {
         super.onResume();
         pollHandler.removeCallbacks(pollTask);
+        refreshLoginUi();
         if (session != null && session.isLoggedIn() && session.hasToken()
                 && session.threadId() > 0) {
             pollHandler.postDelayed(pollTask, 800L);
@@ -245,221 +240,36 @@ public class ConsultFragment extends Fragment {
     }
 
     // ============================================================
-    // 登录 / 授权
+    // 悬浮「咨询」切换
     // ============================================================
 
-    private void showLoginDialog() {
-        View body = LayoutInflater.from(requireContext())
-                .inflate(R.layout.dialog_login, null);
-        EditText account = body.findViewById(R.id.etAccount);
-        EditText password = body.findViewById(R.id.etPassword);
-        CheckBox agree = body.findViewById(R.id.cbConsent);
-
-        // 服务器地址：模拟器 10.0.2.2，真机填电脑局域网 IP
-        TextView serverRow = body.findViewById(R.id.tvServer);
-        serverRow.setText(getString(R.string.consult_server_fmt,
-                BackendClient.baseUrl(requireContext())));
-        serverRow.setOnClickListener(v -> showServerDialog(() ->
-                serverRow.setText(getString(R.string.consult_server_fmt,
-                        BackendClient.baseUrl(requireContext())))));
-
-        // 局域网主机（与 PC 端三端共用同一个 wristguard.db）：可选，勾选才接入
-        CheckBox lanBox = body.findViewById(R.id.cbLan);
-        EditText lanHost = body.findViewById(R.id.etLanHost);
-        EditText lanPair = body.findViewById(R.id.etLanPair);
-        // 老版本只在「服务器地址」里填过地址：这里兜底带出来，避免用户再手输一遍。
-        String lanBase = BackendConfig.base(requireContext());
-        if (lanBase.isEmpty()) lanBase = BackendClient.baseUrl(requireContext());
-        lanHost.setText(lanBase);
-        lanPair.setText(BackendConfig.pair(requireContext()));
-        lanBox.setChecked(BackendConfig.configured(requireContext()));
-        lanBox.setOnCheckedChangeListener((b, checked) -> {
-            int vis = checked ? View.VISIBLE : View.GONE;
-            lanHost.setVisibility(vis);
-            lanPair.setVisibility(vis);
-        });
-        int lanVis = lanBox.isChecked() ? View.VISIBLE : View.GONE;
-        lanHost.setVisibility(lanVis);
-        lanPair.setVisibility(lanVis);
-
-        AlertDialog dialog = new AlertDialog.Builder(requireContext())
-                .setTitle(R.string.consult_login_title)
-                .setView(body)
-                .setNegativeButton(R.string.consult_cancel, null)
-                .setPositiveButton(R.string.consult_login_agree, null)
-                .create();
-
-        // 校验失败时不能让对话框自动消失，所以在 onShow 里自己接管 positive 按钮
-        dialog.setOnShowListener(d -> {
-            Button positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            Button negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
-            // 弹窗按钮默认取 colorPrimary；浅/暗主题都强制成「实底 + 反色文字」，
-            // 避免夜间模式下深绿文字压在深灰弹窗上看不清。
-            positive.setBackgroundResource(R.drawable.bg_button_primary);
-            positive.setTextColor(ContextCompat.getColor(requireContext(), R.color.on_primary));
-            int pad = getResources().getDimensionPixelSize(R.dimen.space_10);
-            positive.setPadding(pad, 0, pad, 0);
-            negative.setTextColor(ContextCompat.getColor(requireContext(), R.color.primary));
-            positive.setOnClickListener(v -> {
-                String a = account.getText().toString().trim();
-                String p = password.getText().toString();
-                if (a.isEmpty()) {
-                    toast(R.string.consult_err_account);
-                    return;
-                }
-                if (p.isEmpty()) {
-                    toast(R.string.consult_err_password);
-                    return;
-                }
-                if (!agree.isChecked()) {
-                    toast(R.string.consult_err_consent);
-                    return;
-                }
-                // 先调后端：勾选同意 + 账号校验通过后，后端才写 consent_record 并签发 token
-                positive.setEnabled(false);
-                positive.setText(R.string.consult_logging_in);
-                BackendClient.loginAsync(requireContext(), a, p, r -> {
-                    // 先落登录态：即使请求返回时页面已被销毁，授权事实也不能丢
-                    if (r.ok) {
-                        session.login(a, ConsultSession.POLICY_VERSION, r.token, r.name);
-                        connectLanIfNeeded(lanBox, lanHost, lanPair, a, p);
-                    } else if (r.offline) {
-                        // 后端不可达才降级：本地仍可咨询，但资料与消息都不上云
-                        session.login(a, ConsultSession.POLICY_VERSION, "", "");
-                        connectLanIfNeeded(lanBox, lanHost, lanPair, a, p);
-                    }
-                    if (!isAdded()) return;
-                    positive.setEnabled(true);
-                    positive.setText(R.string.consult_login_agree);
-                    if (r.ok) {
-                        dialog.dismiss();
-                        refreshLoginUi();
-                        append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_login_ok));
-                        resumePolling();
-                    } else if (r.offline) {
-                        dialog.dismiss();
-                        refreshLoginUi();
-                        append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_login_offline));
-                    } else {
-                        // 账号/密码/授权被后端拒绝时不能降级，否则等于绕过校验
-                        toastText(r.error.isEmpty()
-                                ? getString(R.string.consult_login_fail) : r.error);
-                    }
-                });
-            });
-        });
-        dialog.show();
-    }
-
-    /**
-     * 可选：把账号与腕带检测数据同步到局域网 PC 主机（管理端），与医生端/管理端共用一份库。
-     *
-     * 单独一条链路，不复用 ConsultSession.token()——那是云端后端的 Bearer token，
-     * 两者协议不同（局域网主机走 Cookie wg_session + X-Pair-Code），混用会互相 401。
-     * 失败不影响本机咨询，只提示一句。
-     */
-    private void connectLanIfNeeded(CheckBox box, EditText hostInput, EditText pairInput,
-                                    String account, String password) {
-        if (box == null || !box.isChecked()) return;
-
-        final String base = normalizeLanBase(hostInput.getText().toString());
-        final String pair = pairInput.getText().toString().trim();
-        if (base.isEmpty()) {
-            append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_lan_need_host));
-            return;
+    private void toggleChat(boolean open) {
+        chatPanel.setVisibility(open ? View.VISIBLE : View.GONE);
+        tvQuickPanel.setText(open ? R.string.edu_quick_back : R.string.edu_quick_consult);
+        if (open) {
+            refreshLoginUi();
+            recyclerChat.scrollToPosition(messages.size() - 1);
         }
-
-        BackendConfig.saveServer(requireContext(), base, pair);
-        final android.content.Context ctx = requireContext().getApplicationContext();
-
-        new Thread(() -> {
-            String err = null;
-            try {
-                LanClient.Resp r = LanClient.loginOrRegister(ctx, account, password);
-                if (!r.ok()) {
-                    err = r.msg();
-                } else {
-                    LanClient.Resp me = LanClient.me(ctx);
-                    if (me.ok()) {
-                        String pid = me.patient().optString("id", "");
-                        if (!pid.isEmpty()) BackendConfig.savePatient(ctx, pid);
-                    }
-                }
-            } catch (IOException e) {
-                err = e.getMessage() == null ? "网络不可达" : e.getMessage();
-            }
-
-            final String ferr = err;
-            if (!isAdded()) return;
-            requireActivity().runOnUiThread(() -> {
-                if (ferr == null) {
-                    append(ConsultMessage.SENDER_SYSTEM,
-                            getString(R.string.consult_lan_ok_fmt, BackendConfig.base(requireContext())));
-                    // 账号就绪后开始 1Hz 上报腕带数据
-                    DeviceReporter.get(requireContext()).start();
-                } else {
-                    append(ConsultMessage.SENDER_SYSTEM,
-                            getString(R.string.consult_lan_fail_fmt, ferr));
-                }
-            });
-        }, "wg-lan-login").start();
     }
 
-    /**
-     * 局域网主机地址：只填 IP 时补 http:// 与后端端口 8080。
-     *
-     * 现在设备上报与咨询共用 server/ 的同一个进程，默认端口不再是旧管理端的 8770。
-     * 用户改过「服务器地址」后 lanHost 会自动同步，这里只负责容错。
-     */
-    private static String normalizeLanBase(String s) {
-        if (s == null) return "";
-        String v = s.trim();
-        if (v.isEmpty()) return "";
-        String scheme = v.startsWith("https://") ? "https://" : "http://";
-        String host = v.replaceFirst("^https?://", "").replaceAll("/+$", "");
-        if (host.isEmpty()) return "";
-        boolean hasPort = host.matches(".*:\\d+$");
-        return scheme + host + (hasPort ? "" : ":8080");
+    /** 登录入口在「我的」页：未登录时引导过去，不在这里弹登录框。 */
+    private void goProfileToLogin() {
+        toast(R.string.edu_login_first);
+        if (requireActivity() instanceof MainActivity) {
+            ((MainActivity) requireActivity()).openProfileTab();
+        }
     }
 
     private void refreshLoginUi() {
-        boolean loggedIn = session.isLoggedIn();
-        cardLogin.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
-        cardAccount.setVisibility(loggedIn ? View.VISIBLE : View.GONE);
-        if (loggedIn) {
-            tvAccount.setText(getString(R.string.consult_account_fmt, session.user()));
+        if (session == null || tvCloudStatus == null) return;
+        if (session.isLoggedIn()) {
             tvConsentState.setText(getString(R.string.consult_consent_fmt,
                     timeText(session.consentAt())));
+        } else {
+            tvConsentState.setText("");
         }
         tvCloudStatus.setText(ConsultCloud.syncStatusRes(requireContext(), session));
         refreshDoctorBar();
-    }
-
-    // ============================================================
-    // 服务器地址
-    // ============================================================
-
-    private void showServerDialog(Runnable after) {
-        EditText input = new EditText(requireContext());
-        input.setText(BackendClient.baseUrl(requireContext()));
-        input.setHint(R.string.consult_server_hint);
-        input.setSelection(input.getText().length());
-        int pad = getResources().getDimensionPixelSize(R.dimen.space_20);
-        input.setPadding(pad, pad, pad, pad);
-
-        new AlertDialog.Builder(requireContext())
-                .setTitle(R.string.consult_server_title)
-                .setView(input)
-                .setMessage(R.string.consult_server_note)
-                .setNegativeButton(R.string.consult_cancel, null)
-                .setPositiveButton(R.string.consult_login_save, (d, w) -> {
-                    String url = input.getText().toString().trim();
-                    if (url.isEmpty()) return;
-                    BackendClient.setBaseUrl(requireContext(), url);
-                    toast(R.string.consult_server_saved);
-                    if (after != null) after.run();
-                })
-                .show();
     }
 
     // ============================================================
@@ -478,8 +288,7 @@ public class ConsultFragment extends Fragment {
 
     private void pickDoctor() {
         if (!session.isLoggedIn() || !session.hasToken()) {
-            toast(R.string.consult_need_token);
-            showLoginDialog();
+            goProfileToLogin();
             return;
         }
         ConsultApi.doctors(requireContext(), session.token(), list -> {
@@ -564,6 +373,98 @@ public class ConsultFragment extends Fragment {
     }
 
     // ============================================================
+    // 科普内容：搜索 / 更多 / 详情
+    // ============================================================
+
+    private void setupEduInteractions() {
+        for (int i = 0; i < videoRow.getChildCount(); i++) {
+            final View card = videoRow.getChildAt(i);
+            card.setOnClickListener(v -> showDetail(String.valueOf(card.getTag()),
+                    videoDetail((String) card.getTag())));
+        }
+        for (int i = 0; i < articleList.getChildCount(); i++) {
+            final View row = articleList.getChildAt(i);
+            if (!(row.getTag() instanceof String)) continue; // 跳过 1dp 分隔线
+            row.setOnClickListener(v -> showDetail(String.valueOf(row.getTag()),
+                    articleDetail((String) row.getTag())));
+        }
+        requireView().findViewById(R.id.btnMoreVideos).setOnClickListener(v -> showMoreDialog(true));
+        requireView().findViewById(R.id.btnMoreArticles).setOnClickListener(v -> showMoreDialog(false));
+        etEduSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                filterEdu(s.toString().trim());
+            }
+        });
+    }
+
+    /** 按标题关键词过滤视频卡片和文章行；分隔线跟随上一行显隐。 */
+    private void filterEdu(String q) {
+        String key = q.toLowerCase(Locale.CHINA);
+        int shown = 0;
+        for (int i = 0; i < videoRow.getChildCount(); i++) {
+            View card = videoRow.getChildAt(i);
+            boolean hit = key.isEmpty() || String.valueOf(card.getTag())
+                    .toLowerCase(Locale.CHINA).contains(key);
+            card.setVisibility(hit ? View.VISIBLE : View.GONE);
+            if (hit) shown++;
+        }
+        boolean prevHit = false;
+        for (int i = 0; i < articleList.getChildCount(); i++) {
+            View child = articleList.getChildAt(i);
+            if (!(child.getTag() instanceof String)) {
+                child.setVisibility(prevHit ? View.VISIBLE : View.GONE);
+                continue;
+            }
+            boolean hit = key.isEmpty() || String.valueOf(child.getTag())
+                    .toLowerCase(Locale.CHINA).contains(key);
+            child.setVisibility(hit ? View.VISIBLE : View.GONE);
+            prevHit = hit;
+            if (hit) shown++;
+        }
+        tvEduEmpty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void showMoreDialog(boolean videos) {
+        int[] titles = videos
+                ? new int[]{R.string.edu_video_1_title, R.string.edu_video_2_title,
+                            R.string.edu_video_3_title, R.string.edu_video_4_title}
+                : new int[]{R.string.edu_article_1_title, R.string.edu_article_2_title,
+                            R.string.edu_article_3_title, R.string.edu_article_4_title};
+        String[] items = new String[titles.length];
+        for (int i = 0; i < titles.length; i++) items[i] = getString(titles[i]);
+        new AlertDialog.Builder(requireContext())
+                .setTitle(videos ? R.string.edu_section_videos : R.string.edu_section_articles)
+                .setItems(items, (d, which) -> showDetail(items[which],
+                        videos ? videoDetail(items[which]) : articleDetail(items[which])))
+                .setNegativeButton(R.string.consult_cancel, null)
+                .show();
+    }
+
+    private void showDetail(String title, String body) {
+        new AlertDialog.Builder(requireContext())
+                .setTitle(title)
+                .setMessage(body + "\n\n" + getString(R.string.edu_disclaimer))
+                .setPositiveButton(R.string.consult_cancel, null)
+                .show();
+    }
+
+    private String videoDetail(String title) {
+        if (getString(R.string.edu_video_1_title).equals(title)) return getString(R.string.edu_video_1_desc);
+        if (getString(R.string.edu_video_2_title).equals(title)) return getString(R.string.edu_video_2_desc);
+        if (getString(R.string.edu_video_3_title).equals(title)) return getString(R.string.edu_video_3_desc);
+        return getString(R.string.edu_video_4_desc);
+    }
+
+    private String articleDetail(String title) {
+        if (getString(R.string.edu_article_1_title).equals(title)) return getString(R.string.edu_article_1_desc);
+        if (getString(R.string.edu_article_2_title).equals(title)) return getString(R.string.edu_article_2_desc);
+        if (getString(R.string.edu_article_3_title).equals(title)) return getString(R.string.edu_article_3_desc);
+        return getString(R.string.edu_article_4_desc);
+    }
+
+    // ============================================================
     // 会话
     // ============================================================
 
@@ -611,7 +512,7 @@ public class ConsultFragment extends Fragment {
             return;
         }
         if (!session.isLoggedIn()) {
-            showLoginDialog();
+            goProfileToLogin();
             return;
         }
 
@@ -626,7 +527,7 @@ public class ConsultFragment extends Fragment {
         // 人工：必须登录云端 + 选好医生，消息才会进医生的收件箱
         if (!session.hasToken()) {
             append(ConsultMessage.SENDER_SYSTEM, getString(R.string.consult_need_token));
-            showLoginDialog();
+            goProfileToLogin();
             return;
         }
         if (session.threadId() <= 0) {

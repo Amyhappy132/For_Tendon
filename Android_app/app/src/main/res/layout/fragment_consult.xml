@@ -1,125 +1,711 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  咨询页：登录（同意上传数据） + AI 对话 + 人工对话。
-  AI 与人工共用同一条消息流，只在顶部切换「由谁回复」，切换不丢上下文。
+  科普页（第三页）：
+  FrameLayout 根 → ScrollView 主内容（顶部固定栏 + 科普视频横滑 + 科普文章列表）
+                → chatPanel 咨询对话浮层（点右侧悬浮「咨询」打开，保留原有全部聊天 ID）
+                → quickPanel 悬浮小方块（marginEnd=-40dp，露半个脑袋）
+  登录入口已迁到「我的」页（ProfileFragment）。
 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_app"
-    android:orientation="vertical">
+    android:background="@color/bg_app">
 
-    <!-- ===== 头部 + 登录态 ===== -->
-    <LinearLayout
+    <!-- ================= 主内容：可上下滑 ================= -->
+    <ScrollView
+        android:id="@+id/eduScroll"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingStart="@dimen/screen_padding"
-        android:paddingTop="@dimen/space_16"
-        android:paddingEnd="@dimen/screen_padding">
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:scrollbars="none">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/consult_title"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/text_title"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/space_2"
-            android:text="@string/consult_subtitle"
-            android:textColor="@color/text_secondary"
-            android:textSize="@dimen/text_caption" />
-
-        <!-- 未登录：登录动作即上传授权 -->
         <LinearLayout
-            android:id="@+id/cardLogin"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/space_12"
-            android:background="@drawable/bg_card_white"
             android:orientation="vertical"
-            android:padding="@dimen/space_14">
+            android:paddingStart="16dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="@dimen/space_24">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/consult_login_card_title"
-                android:textColor="@color/text_primary"
-                android:textSize="@dimen/text_body"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_6"
-                android:lineSpacingExtra="3dp"
-                android:text="@string/consult_login_card_consent"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/text_caption" />
-
-            <Button
-                android:id="@+id/btnLogin"
-                android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:layout_marginTop="@dimen/space_12"
-                android:background="@drawable/bg_button_primary"
-                android:text="@string/consult_login_action"
-                android:textColor="@color/on_primary"
-                android:textSize="@dimen/text_body_sm"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- 已登录：显示已授权事实 -->
-        <LinearLayout
-            android:id="@+id/cardAccount"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/space_12"
-            android:background="@drawable/bg_card_white"
-            android:orientation="vertical"
-            android:padding="@dimen/space_14"
-            android:visibility="gone">
-
+            <!-- ===== 顶部固定栏：6dp 竖线 + 16dp padding，高度固定 ===== -->
             <LinearLayout
+                android:id="@+id/eduHeader"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="116dp"
+                android:background="@drawable/bg_card_white"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:padding="16dp">
 
-                <TextView
-                    android:id="@+id/tvAccount"
+                <View
+                    android:layout_width="6dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="12dp"
+                    android:background="@drawable/bg_accent_bar" />
+
+                <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/edu_title"
+                        android:textColor="@color/text_primary"
+                        android:textSize="@dimen/text_title"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_2"
+                        android:text="@string/edu_subtitle"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="@dimen/text_caption" />
+
+                    <EditText
+                        android:id="@+id/etEduSearch"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginTop="@dimen/space_8"
+                        android:background="@drawable/bg_input"
+                        android:hint="@string/edu_search_hint"
+                        android:importantForAutofill="noExcludeDescendants"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:paddingStart="@dimen/space_12"
+                        android:paddingEnd="@dimen/space_12"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_tertiary"
+                        android:textSize="@dimen/text_caption" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- ===== 科普视频：区块标题行 ===== -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_16"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingEnd="44dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/edu_section_videos"
                     android:textColor="@color/text_primary"
-                    android:textSize="@dimen/text_body"
+                    android:textSize="@dimen/text_h3"
                     android:textStyle="bold" />
 
-                <Button
-                    android:id="@+id/btnLogout"
+                <TextView
+                    android:id="@+id/btnMoreVideos"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:background="@drawable/bg_pill_gray"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:paddingStart="@dimen/space_12"
-                    android:paddingEnd="@dimen/space_12"
-                    android:text="@string/consult_logout"
-                    android:textColor="@color/text_secondary"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="@dimen/space_8"
+                    android:paddingEnd="@dimen/space_2"
+                    android:text="@string/edu_more"
+                    android:textColor="@color/primary"
+                    android:textSize="@dimen/text_caption" />
+            </LinearLayout>
+
+            <!-- ===== 视频横滑区：一行 2 个 + 露第 3 个 ===== -->
+            <HorizontalScrollView
+                android:id="@+id/videoScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_10"
+                android:clipToPadding="false"
+                android:paddingEnd="16dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/videoRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <!-- 视频卡片 1 -->
+                    <LinearLayout
+                        android:layout_width="148dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/bg_card_white"
+                        android:orientation="vertical"
+                        android:padding="6dp"
+                        android:tag="@string/edu_video_1_title">
+
+                        <FrameLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:background="@drawable/bg_cover_1">
+
+                            <ImageView
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@string/edu_section_videos"
+                                android:src="@drawable/ic_training"
+                                app:tint="#88FFFFFF" />
+                        </FrameLayout>
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_6"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:paddingStart="@dimen/space_4"
+                            android:paddingEnd="@dimen/space_4"
+                            android:text="@string/edu_video_1_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/text_body_sm"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_4"
+                            android:paddingStart="@dimen/space_4"
+                            android:paddingBottom="@dimen/space_4"
+                            android:text="@string/edu_video_1_dur"
+                            android:textColor="@color/text_tertiary"
+                            android:textSize="@dimen/text_micro" />
+                    </LinearLayout>
+
+                    <!-- 视频卡片 2 -->
+                    <LinearLayout
+                        android:layout_width="148dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/bg_card_white"
+                        android:orientation="vertical"
+                        android:padding="6dp"
+                        android:tag="@string/edu_video_2_title">
+
+                        <FrameLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:background="@drawable/bg_cover_2">
+
+                            <ImageView
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@string/edu_section_videos"
+                                android:src="@drawable/ic_band_tile"
+                                app:tint="#88FFFFFF" />
+                        </FrameLayout>
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_6"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:paddingStart="@dimen/space_4"
+                            android:paddingEnd="@dimen/space_4"
+                            android:text="@string/edu_video_2_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/text_body_sm"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_4"
+                            android:paddingStart="@dimen/space_4"
+                            android:paddingBottom="@dimen/space_4"
+                            android:text="@string/edu_video_2_dur"
+                            android:textColor="@color/text_tertiary"
+                            android:textSize="@dimen/text_micro" />
+                    </LinearLayout>
+
+                    <!-- 视频卡片 3 -->
+                    <LinearLayout
+                        android:layout_width="148dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/bg_card_white"
+                        android:orientation="vertical"
+                        android:padding="6dp"
+                        android:tag="@string/edu_video_3_title">
+
+                        <FrameLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:background="@drawable/bg_cover_3">
+
+                            <ImageView
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@string/edu_section_videos"
+                                android:src="@drawable/ic_help"
+                                app:tint="#88FFFFFF" />
+                        </FrameLayout>
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_6"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:paddingStart="@dimen/space_4"
+                            android:paddingEnd="@dimen/space_4"
+                            android:text="@string/edu_video_3_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/text_body_sm"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_4"
+                            android:paddingStart="@dimen/space_4"
+                            android:paddingBottom="@dimen/space_4"
+                            android:text="@string/edu_video_3_dur"
+                            android:textColor="@color/text_tertiary"
+                            android:textSize="@dimen/text_micro" />
+                    </LinearLayout>
+
+                    <!-- 视频卡片 4 -->
+                    <LinearLayout
+                        android:layout_width="148dp"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_card_white"
+                        android:orientation="vertical"
+                        android:padding="6dp"
+                        android:tag="@string/edu_video_4_title">
+
+                        <FrameLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="88dp"
+                            android:background="@drawable/bg_cover_4">
+
+                            <ImageView
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@string/edu_section_videos"
+                                android:src="@drawable/ic_snow"
+                                app:tint="#88FFFFFF" />
+                        </FrameLayout>
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_6"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:paddingStart="@dimen/space_4"
+                            android:paddingEnd="@dimen/space_4"
+                            android:text="@string/edu_video_4_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/text_body_sm"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_4"
+                            android:paddingStart="@dimen/space_4"
+                            android:paddingBottom="@dimen/space_4"
+                            android:text="@string/edu_video_4_dur"
+                            android:textColor="@color/text_tertiary"
+                            android:textSize="@dimen/text_micro" />
+                    </LinearLayout>
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="@dimen/space_16"
+                android:background="@color/divider" />
+
+            <!-- ===== 科普文章：区块标题行 ===== -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_14"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingEnd="44dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/edu_section_articles"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/text_h3"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnMoreArticles"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="@dimen/space_8"
+                    android:paddingEnd="@dimen/space_2"
+                    android:text="@string/edu_more"
+                    android:textColor="@color/primary"
+                    android:textSize="@dimen/text_caption" />
+            </LinearLayout>
+
+            <!-- ===== 文章列表容器：左文右图，中间 1dp 分隔线 ===== -->
+            <LinearLayout
+                android:id="@+id/articleList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_10"
+                android:background="@drawable/bg_card_white"
+                android:orientation="vertical">
+
+                <!-- 文章卡片 1 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="@dimen/space_14"
+                    android:tag="@string/edu_article_1_title">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="@dimen/space_12"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:text="@string/edu_article_1_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/text_body"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_4"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:text="@string/edu_article_1_summary"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="@dimen/text_caption" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_6"
+                            android:text="@string/edu_article_1_meta"
+                            android:textColor="@color/text_tertiary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <FrameLayout
+                        android:layout_width="88dp"
+                        android:layout_height="72dp"
+                        android:background="@drawable/bg_thumb_1">
+
+                        <ImageView
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="@string/edu_section_articles"
+                            android:src="@drawable/ic_signal"
+                            app:tint="#99FFFFFF" />
+                    </FrameLayout>
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginStart="@dimen/space_14"
+                    android:layout_marginEnd="@dimen/space_14"
+                    android:background="@color/divider" />
+
+                <!-- 文章卡片 2 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="@dimen/space_14"
+                    android:tag="@string/edu_article_2_title">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="@dimen/space_12"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:text="@string/edu_article_2_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/text_body"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_4"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:text="@string/edu_article_2_summary"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="@dimen/text_caption" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_6"
+                            android:text="@string/edu_article_2_meta"
+                            android:textColor="@color/text_tertiary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <FrameLayout
+                        android:layout_width="88dp"
+                        android:layout_height="72dp"
+                        android:background="@drawable/bg_thumb_2">
+
+                        <ImageView
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="@string/edu_section_articles"
+                            android:src="@drawable/ic_band_product"
+                            app:tint="#99FFFFFF" />
+                    </FrameLayout>
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginStart="@dimen/space_14"
+                    android:layout_marginEnd="@dimen/space_14"
+                    android:background="@color/divider" />
+
+                <!-- 文章卡片 3 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="@dimen/space_14"
+                    android:tag="@string/edu_article_3_title">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="@dimen/space_12"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:text="@string/edu_article_3_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/text_body"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_4"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:text="@string/edu_article_3_summary"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="@dimen/text_caption" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_6"
+                            android:text="@string/edu_article_3_meta"
+                            android:textColor="@color/text_tertiary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <FrameLayout
+                        android:layout_width="88dp"
+                        android:layout_height="72dp"
+                        android:background="@drawable/bg_thumb_3">
+
+                        <ImageView
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="@string/edu_section_articles"
+                            android:src="@drawable/ic_pain"
+                            app:tint="#99FFFFFF" />
+                    </FrameLayout>
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginStart="@dimen/space_14"
+                    android:layout_marginEnd="@dimen/space_14"
+                    android:background="@color/divider" />
+
+                <!-- 文章卡片 4 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="@dimen/space_14"
+                    android:tag="@string/edu_article_4_title">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="@dimen/space_12"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:text="@string/edu_article_4_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="@dimen/text_body"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_4"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:text="@string/edu_article_4_summary"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="@dimen/text_caption" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_6"
+                            android:text="@string/edu_article_4_meta"
+                            android:textColor="@color/text_tertiary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <FrameLayout
+                        android:layout_width="88dp"
+                        android:layout_height="72dp"
+                        android:background="@drawable/bg_thumb_4">
+
+                        <ImageView
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="@string/edu_section_articles"
+                            android:src="@drawable/ic_training"
+                            app:tint="#99FFFFFF" />
+                    </FrameLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvEduEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:padding="@dimen/space_24"
+                android:text="@string/edu_empty"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/text_body_sm"
+                android:visibility="gone" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_14"
+                android:lineSpacingExtra="2dp"
+                android:text="@string/edu_disclaimer"
+                android:textColor="@color/text_tertiary"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- ================= 咨询对话浮层：点悬浮「咨询」打开 ================= -->
+    <LinearLayout
+        android:id="@+id/chatPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bg_app"
+        android:elevation="4dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <!-- ===== 头部 + 授权状态 ===== -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/screen_padding"
+            android:paddingTop="@dimen/space_16"
+            android:paddingEnd="@dimen/screen_padding">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/consult_title"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/text_title"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvConsentState"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_2"
+                    android:textColor="@color/accent_green"
                     android:textSize="@dimen/text_caption" />
             </LinearLayout>
 
             <TextView
-                android:id="@+id/tvConsentState"
-                android:layout_width="match_parent"
+                android:id="@+id/btnCloseChat"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_6"
-                android:textColor="@color/accent_green"
-                android:textSize="@dimen/text_caption" />
+                android:background="@drawable/bg_pill_outline"
+                android:paddingStart="@dimen/space_10"
+                android:paddingTop="@dimen/space_4"
+                android:paddingEnd="@dimen/space_10"
+                android:paddingBottom="@dimen/space_4"
+                android:text="@string/edu_title"
+                android:textColor="@color/primary"
+                android:textSize="@dimen/text_micro" />
         </LinearLayout>
 
         <!-- ===== AI / 人工：同一会话，切换的是「谁回复」 ===== -->
@@ -127,6 +713,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_12"
+            android:layout_marginStart="@dimen/screen_padding"
+            android:layout_marginEnd="@dimen/screen_padding"
             android:background="@drawable/bg_pill_gray"
             android:orientation="horizontal"
             android:padding="@dimen/space_4">
@@ -162,6 +750,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_10"
+            android:layout_marginStart="@dimen/screen_padding"
+            android:layout_marginEnd="@dimen/screen_padding"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -192,6 +782,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_10"
+            android:layout_marginStart="@dimen/screen_padding"
+            android:layout_marginEnd="@dimen/screen_padding"
             android:background="@drawable/bg_card_white"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -225,117 +817,154 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_4"
+            android:paddingStart="@dimen/screen_padding"
+            android:paddingEnd="@dimen/screen_padding"
             android:text="@string/consult_cloud_offline"
             android:textColor="@color/text_tertiary"
             android:textSize="11sp" />
-    </LinearLayout>
 
-    <!-- ===== AI 快捷问题 ===== -->
-    <HorizontalScrollView
-        android:id="@+id/quickBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/space_10"
-        android:paddingStart="@dimen/space_16"
-        android:paddingEnd="@dimen/space_16"
-        android:scrollbars="none">
-
-        <LinearLayout
-            android:layout_width="wrap_content"
+        <!-- ===== AI 快捷问题 ===== -->
+        <HorizontalScrollView
+            android:id="@+id/quickBar"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:layout_marginTop="@dimen/space_10"
+            android:paddingStart="@dimen/space_16"
+            android:paddingEnd="@dimen/space_16"
+            android:scrollbars="none">
 
-            <TextView
-                android:id="@+id/quick1"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_pill_outline"
-                android:paddingStart="@dimen/space_12"
-                android:paddingTop="@dimen/space_6"
-                android:paddingEnd="@dimen/space_12"
-                android:paddingBottom="@dimen/space_6"
-                android:text="@string/consult_quick1"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/text_caption" />
+                android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/quick2"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="@dimen/space_8"
-                android:background="@drawable/bg_pill_outline"
-                android:paddingStart="@dimen/space_12"
-                android:paddingTop="@dimen/space_6"
-                android:paddingEnd="@dimen/space_12"
-                android:paddingBottom="@dimen/space_6"
-                android:text="@string/consult_quick2"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/text_caption" />
+                <TextView
+                    android:id="@+id/quick1"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_pill_outline"
+                    android:paddingStart="@dimen/space_12"
+                    android:paddingTop="@dimen/space_6"
+                    android:paddingEnd="@dimen/space_12"
+                    android:paddingBottom="@dimen/space_6"
+                    android:text="@string/consult_quick1"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="@dimen/text_caption" />
 
-            <TextView
-                android:id="@+id/quick3"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="@dimen/space_8"
-                android:background="@drawable/bg_pill_outline"
-                android:paddingStart="@dimen/space_12"
-                android:paddingTop="@dimen/space_6"
-                android:paddingEnd="@dimen/space_12"
-                android:paddingBottom="@dimen/space_6"
-                android:text="@string/consult_quick3"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/text_caption" />
-        </LinearLayout>
-    </HorizontalScrollView>
+                <TextView
+                    android:id="@+id/quick2"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_8"
+                    android:background="@drawable/bg_pill_outline"
+                    android:paddingStart="@dimen/space_12"
+                    android:paddingTop="@dimen/space_6"
+                    android:paddingEnd="@dimen/space_12"
+                    android:paddingBottom="@dimen/space_6"
+                    android:text="@string/consult_quick2"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="@dimen/text_caption" />
 
-    <!-- ===== 共用消息流 ===== -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recyclerChat"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:paddingStart="@dimen/screen_padding"
-        android:paddingTop="@dimen/space_12"
-        android:paddingEnd="@dimen/screen_padding"
-        android:paddingBottom="@dimen/space_12"
-        android:scrollbars="none" />
+                <TextView
+                    android:id="@+id/quick3"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_8"
+                    android:background="@drawable/bg_pill_outline"
+                    android:paddingStart="@dimen/space_12"
+                    android:paddingTop="@dimen/space_6"
+                    android:paddingEnd="@dimen/space_12"
+                    android:paddingBottom="@dimen/space_6"
+                    android:text="@string/consult_quick3"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="@dimen/text_caption" />
+            </LinearLayout>
+        </HorizontalScrollView>
 
-    <!-- ===== 输入栏 ===== -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/bottom_nav_bg"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="@dimen/screen_padding"
-        android:paddingTop="@dimen/space_10"
-        android:paddingEnd="@dimen/screen_padding"
-        android:paddingBottom="@dimen/space_10">
-
-        <EditText
-            android:id="@+id/etMessage"
-            android:layout_width="0dp"
-            android:layout_height="42dp"
+        <!-- ===== 共用消息流 ===== -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recyclerChat"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_input"
-            android:hint="@string/consult_input_hint_ai"
-            android:importantForAutofill="noExcludeDescendants"
-            android:inputType="textMultiLine|textCapSentences"
-            android:maxLines="3"
-            android:paddingStart="@dimen/space_14"
-            android:paddingEnd="@dimen/space_14"
-            android:textColor="@color/text_primary"
-            android:textSize="@dimen/text_body_sm" />
+            android:clipToPadding="false"
+            android:paddingStart="@dimen/screen_padding"
+            android:paddingTop="@dimen/space_12"
+            android:paddingEnd="@dimen/screen_padding"
+            android:paddingBottom="@dimen/space_12"
+            android:scrollbars="none" />
 
-        <ImageButton
-            android:id="@+id/btnSend"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
-            android:layout_marginStart="@dimen/space_10"
-            android:background="@drawable/bg_send"
-            android:contentDescription="@string/consult_send"
-            android:src="@drawable/ic_send" />
+        <!-- ===== 输入栏 ===== -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/bottom_nav_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/screen_padding"
+            android:paddingTop="@dimen/space_10"
+            android:paddingEnd="@dimen/screen_padding"
+            android:paddingBottom="@dimen/space_10">
+
+            <EditText
+                android:id="@+id/etMessage"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_input"
+                android:hint="@string/consult_input_hint_ai"
+                android:importantForAutofill="noExcludeDescendants"
+                android:inputType="textMultiLine|textCapSentences"
+                android:maxLines="3"
+                android:paddingStart="@dimen/space_14"
+                android:paddingEnd="@dimen/space_14"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/text_body_sm" />
+
+            <ImageButton
+                android:id="@+id/btnSend"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="@dimen/space_10"
+                android:background="@drawable/bg_send"
+                android:contentDescription="@string/consult_send"
+                android:src="@drawable/ic_send" />
+        </LinearLayout>
     </LinearLayout>
 
-</LinearLayout>
+    <!-- ================= 悬浮小方块：露半个脑袋 ================= -->
+    <LinearLayout
+        android:id="@+id/quickPanel"
+        android:layout_width="84dp"
+        android:layout_height="108dp"
+        android:layout_gravity="end|center_vertical"
+        android:layout_marginEnd="-40dp"
+        android:background="@drawable/bg_quick_panel"
+        android:clickable="true"
+        android:elevation="12dp"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingStart="4dp"
+        android:paddingTop="@dimen/space_12"
+        android:paddingEnd="40dp">
+
+        <ImageView
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:contentDescription="@string/edu_quick_consult"
+            android:src="@drawable/ic_consult"
+            app:tint="@color/on_primary" />
+
+        <TextView
+            android:id="@+id/tvQuickPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_6"
+            android:gravity="center"
+            android:lineSpacingExtra="2dp"
+            android:text="@string/edu_quick_consult"
+            android:textColor="@color/on_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</FrameLayout>
