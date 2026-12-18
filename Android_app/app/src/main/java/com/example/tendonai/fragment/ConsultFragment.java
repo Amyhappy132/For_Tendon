@@ -3,6 +3,7 @@ package com.example.tendonai.fragment;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.Editable;
@@ -25,7 +26,6 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
-import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator;
@@ -63,21 +63,26 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 科普页 + 咨询对话浮层。
+ * 科普页 + 咨询页（上下比例分屏）。
  *
  * 设计要点：
- *   1. 主页面按 CoordinatorLayout(根) + ScrollView(顶部栏 / 科普视频横滑 / 科普文章列表)
- *      + chatPanel 咨询抽屉（顶部拖动条上下拖，收起 / 半屏 / 全屏三档高度吸附，
- *        按可见高度伸缩而非平移，保证输入框在半屏时也固定在可见区底部）
- *      + 悬浮「咨询」小方块组织；点小方块打开抽屉，AI / 人工对话完整保留；
- *   2. 登录（同意上传）入口已迁到「我的」页 ProfileFragment；
- *   3. AI 与人工共用一条消息流，顶部只切换「下一条由谁回复」，
+ *   1. 根 LinearLayout(vertical) 把 eduScroll(科普) 与 chatPanel(咨询) 放进同一个容器，
+ *      两者用 layout_weight 按分屏比例分配高度；中间的 splitHandle 既是分隔条，
+ *      也是右端半露的「咨询」小窗 quickPanel：
+ *      - 上下拖动把手 → 连续调节科普/咨询比例，松手吸附到四档（纯科普 / 小咨询 / 均衡 / 纯咨询）；
+ *      - 轻点把手 → 在科普全屏与咨询全屏之间一键切换；
+ *   2. 咨询区非对话内容（标题、AI/人工切换、模式提示、医生栏、云同步状态、快捷问题）
+ *      统一收进 chatExtra，小咨询窗时自动折叠，常驻栏提供「展开选项」手动控制，
+ *      把空间尽量留给 recyclerChat 与输入栏；
+ *   3. 登录（同意上传）入口已迁到「我的」页 ProfileFragment；
+ *   4. AI 与人工共用一条消息流，顶部只切换「下一条由谁回复」，
  *      切换时上下文（历史消息）原样保留，"转人工"不会丢对话。
  */
 public class ConsultFragment extends Fragment {
 
     private static final int MODE_AI = 0;
     private static final int MODE_HUMAN = 1;
+    private static final String PREF_SPLIT_SHARE = "split_chat_share";
 
     private ConsultSession session;
     private ConsultStore store;
@@ -95,16 +100,23 @@ public class ConsultFragment extends Fragment {
             + "3) 出现持续剧痛、麻木、红肿发热时，明确建议尽快就医；"
             + "4) 中文回答，简洁分点，避免夸大。";
 
-    /** 咨询抽屉三档：收起 / 半屏 / 全屏（按可见高度吸附，输入框始终可见）。 */
-    private static final int SHEET_HIDDEN = 0;
-    private static final int SHEET_HALF = 1;
-    private static final int SHEET_FULL = 2;
+    /** 分屏吸附档位：咨询区占可用高度的比例（纯科普 / 小咨询窗 / 均衡分屏 / 纯咨询）。 */
+    private static final float[] SPLIT_SNAPS = {0f, 0.34f, 0.58f, 1f};
+    private static final int SNAP_EDU_ONLY = 0;
+    private static final int SNAP_CHAT_SMALL = 1;
+    private static final int SNAP_BALANCED = 2;
+    private static final int SNAP_CHAT_ONLY = 3;
 
     private View chatPanel;
-    private int sheetState = SHEET_HIDDEN;
-    private int sheetMaxHeight;
-    private int sheetHalfHeight;
-    private ValueAnimator sheetAnimator;
+    private View eduScroll;
+    private View splitRoot;
+    private View splitHandle;
+    private View chatExtra;
+    private TextView btnToggleChatExtra;
+    private float chatShare = 0f; // 咨询区占比 0..1
+    private int splitSnapIndex = SNAP_EDU_ONLY;
+    private boolean chatExtraCollapsed = true;
+    private ValueAnimator splitAnimator;
     private View quickPanel;
     private TextView tvQuickPanel;
     private LinearLayout videoRow;
@@ -169,7 +181,12 @@ public class ConsultFragment extends Fragment {
         store = ConsultStore.get(requireContext());
         deepSeek = new DeepSeekClient();
 
+        splitRoot = view.findViewById(R.id.splitRoot);
+        eduScroll = view.findViewById(R.id.eduScroll);
+        splitHandle = view.findViewById(R.id.splitHandle);
         chatPanel = view.findViewById(R.id.chatPanel);
+        chatExtra = view.findViewById(R.id.chatExtra);
+        btnToggleChatExtra = view.findViewById(R.id.btnToggleChatExtra);
         quickPanel = view.findViewById(R.id.quickPanel);
         tvQuickPanel = view.findViewById(R.id.tvQuickPanel);
         videoRow = view.findViewById(R.id.videoRow);
@@ -202,9 +219,9 @@ public class ConsultFragment extends Fragment {
         recyclerChat.setAdapter(adapter);
         recyclerChat.scrollToPosition(messages.size() - 1);
 
-        setupChatSheet();
-        quickPanel.setOnClickListener(v -> toggleChat(true));
-        view.findViewById(R.id.btnCloseChat).setOnClickListener(v -> toggleChat(false));
+        setupSplitHandle();
+        btnToggleChatExtra.setOnClickListener(v -> applyChatExtraCollapsed(!chatExtraCollapsed));
+        view.findViewById(R.id.btnCloseChat).setOnClickListener(v -> animateSplitTo(0f));
         setupEduInteractions();
 
         tabAi.setOnClickListener(v -> switchMode(MODE_AI));
@@ -229,6 +246,11 @@ public class ConsultFragment extends Fragment {
 
         applyModeStyle();
         refreshLoginUi();
+        // 系统深色模式切换会重建 Activity / 新建 Fragment，从偏好里恢复上次分屏比例
+        float savedShare = requireContext()
+                .getSharedPreferences("tendonai_ui", Context.MODE_PRIVATE)
+                .getFloat(PREF_SPLIT_SHARE, 0f);
+        onSplitSettled(savedShare);
     }
 
     // ============================================================
@@ -257,51 +279,48 @@ public class ConsultFragment extends Fragment {
         pollHandler.removeCallbacks(pollTask);
         thinkingHandler.removeCallbacks(thinkingTask);
         thinkingIndex = -1;
-        if (sheetAnimator != null) sheetAnimator.cancel();
+        if (splitAnimator != null) splitAnimator.cancel();
         // 释放 DeepSeek 的线程池，避免离开页面后还挂着连接
         if (deepSeek != null) deepSeek.shutdown();
         super.onDestroyView();
     }
 
     // ============================================================
-    // 咨询抽屉：顶部拖动条上下拖 + 收起 / 半屏 / 全屏三档吸附
+    // 上下比例分屏：把手拖动吸附 + 轻点切换科普/咨询 + 咨询非对话区折叠
     // ============================================================
 
     /**
-     * 绑定顶部拖动条的手势。
-     *
-     * 之所以改高度（CoordinatorLayout.LayoutParams.height）而不是平移整块全高面板：
-     * 原生 BottomSheetBehavior 以 translationY 下移面板，半屏时底部的输入框会被推到屏幕外；
-     * 直接改可见高度后，LinearLayout 内的 recyclerChat(weight=1) 自动伸缩，
-     * 输入栏始终钉在可见区域底部，拖拽手感与三档吸附保持一致。
-     * 只监听拖动条，不与 recyclerChat 自身的上下滚动抢手势。
+     * 分隔把手（含右侧半露「咨询」小窗）手势：
+     * - 上下拖动：按手指位移实时改 eduScroll / chatPanel 的 layout_weight 实现比例分屏；
+     *   松手按「甩动速度 + 最近档位」吸附到 SPLIT_SNAPS 四档。
+     * - 轻点（位移 < touchSlop 且速度很小）：科普全屏 ↔ 咨询全屏一键切换。
+     * 只监听条状把手，不与 eduScroll / recyclerChat 自身的上下滚动抢手势。
      */
-    private void setupChatSheet() {
-        View handle = requireView().findViewById(R.id.chatDragHandle);
+    private void setupSplitHandle() {
         final VelocityTracker tracker = VelocityTracker.obtain();
-        handle.setOnTouchListener(new View.OnTouchListener() {
+        splitHandle.setOnTouchListener(new View.OnTouchListener() {
             private float startY;
-            private int startHeight;
+            private float startShare;
             private boolean tracking;
 
             @Override
             public boolean onTouch(View v, MotionEvent e) {
-                ensureSheetMetrics();
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        if (sheetAnimator != null) sheetAnimator.cancel();
+                        if (splitAnimator != null) splitAnimator.cancel();
                         tracker.clear();
                         tracker.addMovement(e);
                         startY = e.getRawY();
-                        startHeight = currentSheetHeight();
+                        startShare = chatShare;
                         tracking = true;
                         return true;
 
                     case MotionEvent.ACTION_MOVE:
                         tracker.addMovement(e);
-                        int delta = (int) (startY - e.getRawY()); // 上滑为正
-                        chatPanel.setVisibility(View.VISIBLE);
-                        setSheetHeight(startHeight + delta);
+                        float available = splitAvailableHeight();
+                        if (available <= 0) return true;
+                        // 上滑为正：咨询区变高、科普区变矮
+                        setChatShare(startShare + (startY - e.getRawY()) / available);
                         return true;
 
                     case MotionEvent.ACTION_UP:
@@ -311,25 +330,24 @@ public class ConsultFragment extends Fragment {
                         tracker.addMovement(e);
                         tracker.computeCurrentVelocity(1000);
                         float upSpeed = -tracker.getYVelocity(); // 上滑为正
-                        int h = currentSheetHeight();
-                        int target;
+                        float moved = Math.abs(startY - e.getRawY());
+                        int slop = ViewConfiguration.get(requireContext()).getScaledTouchSlop();
+                        float target;
                         if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                            target = sheetTargetHeight(sheetState);
-                        } else if (Math.abs(startY - e.getRawY())
-                                < ViewConfiguration.get(requireContext()).getScaledTouchSlop()
-                                && Math.abs(upSpeed) < 100f) {
-                            // 轻点拖动条：半屏 ↔ 全屏快速切换
-                            target = sheetState == SHEET_FULL ? sheetHalfHeight : sheetMaxHeight;
+                            target = SPLIT_SNAPS[splitSnapIndex];
+                        } else if (moved < slop && Math.abs(upSpeed) < 100f) {
+                            // 轻点把手：在科普全屏与咨询全屏之间切换
+                            target = chatShare >= 0.5f ? 0f : 1f;
                         } else if (upSpeed > 700f) {
-                            target = sheetMaxHeight;
+                            target = SPLIT_SNAPS[Math.min(SPLIT_SNAPS.length - 1,
+                                    nearestSnapIndex(chatShare) + 1)];
                         } else if (upSpeed < -700f) {
-                            target = h <= sheetHalfHeight * 1.15f ? 0 : sheetHalfHeight;
+                            target = SPLIT_SNAPS[Math.max(0,
+                                    nearestSnapIndex(chatShare) - 1)];
                         } else {
-                            target = nearestSheetHeight(h);
+                            target = SPLIT_SNAPS[nearestSnapIndex(chatShare)];
                         }
-                        int nextState = target == 0 ? SHEET_HIDDEN
-                                : (target == sheetMaxHeight ? SHEET_FULL : SHEET_HALF);
-                        applySheetState(nextState);
+                        animateSplitTo(target);
                         return true;
 
                     default:
@@ -337,94 +355,85 @@ public class ConsultFragment extends Fragment {
                 }
             }
         });
-
-        // 等布局完成后再量父容器高度，初始保持收起
-        chatPanel.post(() -> {
-            ensureSheetMetrics();
-            setSheetHeight(0);
-            chatPanel.setVisibility(View.GONE);
-        });
     }
 
-    private void ensureSheetMetrics() {
-        if (sheetMaxHeight > 0) return;
-        View parent = (View) chatPanel.getParent();
-        sheetMaxHeight = parent != null ? parent.getHeight() : 0;
-        if (sheetMaxHeight <= 0) {
-            sheetMaxHeight = requireContext().getResources().getDisplayMetrics().heightPixels;
+    /** 根容器扣除把手高度后，可分配给科普与咨询的总高度。 */
+    private float splitAvailableHeight() {
+        return Math.max(1f, splitRoot.getHeight() - splitHandle.getLayoutParams().height);
+    }
+
+    /** 用 layout_weight 分配高度：科普 (1-share) : 咨询 share，输入框始终留在咨询区底部。 */
+    private void setChatShare(float share) {
+        chatShare = Math.max(0f, Math.min(1f, share));
+        LinearLayout.LayoutParams eduLp = (LinearLayout.LayoutParams) eduScroll.getLayoutParams();
+        LinearLayout.LayoutParams chatLp = (LinearLayout.LayoutParams) chatPanel.getLayoutParams();
+        eduLp.height = 0;
+        chatLp.height = 0;
+        eduLp.weight = 1f - chatShare;
+        chatLp.weight = chatShare;
+        eduScroll.setLayoutParams(eduLp);
+        chatPanel.setLayoutParams(chatLp);
+    }
+
+    private int nearestSnapIndex(float share) {
+        int best = 0;
+        float min = Float.MAX_VALUE;
+        for (int i = 0; i < SPLIT_SNAPS.length; i++) {
+            float d = Math.abs(SPLIT_SNAPS[i] - share);
+            if (d < min) {
+                min = d;
+                best = i;
+            }
         }
-        sheetHalfHeight = (int) (sheetMaxHeight * 0.62f);
+        return best;
     }
 
-    private int currentSheetHeight() {
-        return chatPanel.getLayoutParams().height;
-    }
-
-    private void setSheetHeight(int height) {
-        CoordinatorLayout.LayoutParams lp = (CoordinatorLayout.LayoutParams) chatPanel.getLayoutParams();
-        lp.height = Math.max(0, Math.min(height, sheetMaxHeight));
-        chatPanel.setLayoutParams(lp);
-    }
-
-    private int sheetTargetHeight(int state) {
-        if (state == SHEET_FULL) return sheetMaxHeight;
-        if (state == SHEET_HALF) return sheetHalfHeight;
-        return 0;
-    }
-
-    /** 无快速甩动时，按离哪个档位更近吸附；下拖约三成即收起、上拖约半程即全屏。 */
-    private int nearestSheetHeight(int h) {
-        if (h < sheetHalfHeight * 0.72f) return 0;
-        if (h > sheetHalfHeight + (sheetMaxHeight - sheetHalfHeight) * 0.45f) return sheetMaxHeight;
-        return sheetHalfHeight;
-    }
-
-    private void animateSheetTo(int target, Runnable onEnd) {
-        if (sheetAnimator != null) {
-            sheetAnimator.cancel();
-            sheetAnimator = null;
+    private void animateSplitTo(float targetShare) {
+        if (splitAnimator != null) {
+            splitAnimator.cancel();
+            splitAnimator = null;
         }
-        int from = currentSheetHeight();
-        if (from == target) {
-            if (onEnd != null) onEnd.run();
+        float from = chatShare;
+        if (Math.abs(from - targetShare) < 0.001f) {
+            onSplitSettled(targetShare);
             return;
         }
-        sheetAnimator = ValueAnimator.ofInt(from, target);
-        sheetAnimator.setDuration(260L);
-        sheetAnimator.setInterpolator(new FastOutSlowInInterpolator());
-        sheetAnimator.addUpdateListener(a -> setSheetHeight((int) a.getAnimatedValue()));
-        sheetAnimator.addListener(new AnimatorListenerAdapter() {
+        splitAnimator = ValueAnimator.ofFloat(from, targetShare);
+        splitAnimator.setDuration(260L);
+        splitAnimator.setInterpolator(new FastOutSlowInInterpolator());
+        splitAnimator.addUpdateListener(a -> setChatShare((float) a.getAnimatedValue()));
+        splitAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (onEnd != null) onEnd.run();
+                onSplitSettled(targetShare);
             }
         });
-        sheetAnimator.start();
+        splitAnimator.start();
     }
 
-    private void applySheetState(int state) {
-        ensureSheetMetrics();
-        sheetState = state;
-        if (state == SHEET_HIDDEN) {
-            quickPanel.setVisibility(View.GONE);
-            animateSheetTo(0, () -> {
-                chatPanel.setVisibility(View.GONE);
-                quickPanel.setVisibility(View.VISIBLE);
-                tvQuickPanel.setText(R.string.edu_quick_consult);
-            });
-        } else {
-            chatPanel.setVisibility(View.VISIBLE);
-            quickPanel.setVisibility(View.GONE);
-            tvQuickPanel.setText(R.string.edu_quick_back);
-            animateSheetTo(sheetTargetHeight(state), null);
+    /** 吸附完成后同步档位、小窗文字、非对话区折叠状态与消息滚动。 */
+    private void onSplitSettled(float share) {
+        setChatShare(share);
+        requireContext().getSharedPreferences("tendonai_ui", Context.MODE_PRIVATE)
+                .edit().putFloat(PREF_SPLIT_SHARE, chatShare).apply();
+        splitSnapIndex = nearestSnapIndex(share);
+        tvQuickPanel.setText(chatShare >= 0.5f
+                ? R.string.edu_quick_back : R.string.edu_quick_consult);
+        // 只要不是「纯咨询」全屏，就自动折叠非对话内容，把分屏空间留给对话；
+        // 仍可用常驻栏的「展开/折叠选项」手动覆盖。
+        applyChatExtraCollapsed(splitSnapIndex < SNAP_CHAT_ONLY);
+        if (chatShare > 0f) {
             refreshLoginUi();
             recyclerChat.scrollToPosition(messages.size() - 1);
         }
     }
 
-    /** 打开到半屏（可继续上拖全屏、下拖收起），或收起抽屉露出完整科普页。 */
-    private void toggleChat(boolean open) {
-        applySheetState(open ? SHEET_HALF : SHEET_HIDDEN);
+    /** 折叠/展开咨询区除消息流与输入栏之外的全部内容。 */
+    private void applyChatExtraCollapsed(boolean collapsed) {
+        chatExtraCollapsed = collapsed;
+        chatExtra.setVisibility(collapsed ? View.GONE : View.VISIBLE);
+        btnToggleChatExtra.setText(collapsed
+                ? R.string.edu_split_expand : R.string.edu_split_collapse);
     }
 
     /** 登录入口在「我的」页：未登录时引导过去，不在这里弹登录框。 */
