@@ -1,0 +1,104 @@
+/* TendonAI 后端 · Gradle 构建脚本（Groovy DSL）
+ *
+ * 保持「Java 17 + 零第三方框架」定位，仅引用仓库自带的 MySQL JDBC 驱动。
+ * 全部使用相对路径，换盘符也能构建；运行工作目录固定为 server/，
+ * 使 Config.baseDir() 能找到 config.properties、web/、sql/。
+ *
+ * 常用命令：
+ *   gradlew build                            编译并打 fat jar
+ *   gradlew runDemo                          演示模式（内存存储，无需 MySQL）
+ *   gradlew runMysql                         MySQL 模式（读取本机 config.properties）
+ *   gradlew run --args=config.demo.properties 自定义配置文件
+ *   gradlew installRuntime                   组装 build/runtime（可直接 java -jar 启动）
+ */
+
+plugins {
+    id 'java'
+    id 'application'
+}
+
+group = 'com.tendonai'
+version = '1.0.0'
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+application {
+    mainClass = 'com.tendonai.backend.Main'
+    applicationDefaultJvmArgs = [
+            '-Dfile.encoding=UTF-8',
+            '-Dsun.stdout.encoding=UTF-8',
+            '-Dsun.stderr.encoding=UTF-8'
+    ]
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation files('lib/mysql-connector-j-8.4.0.jar')
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    // 即便宿主是 JDK 21/25，也输出兼容 JDK 17 的字节码
+    options.release = 17
+}
+
+def jvmArgsUtf8 = [
+        '-Dfile.encoding=UTF-8',
+        '-Dsun.stdout.encoding=UTF-8',
+        '-Dsun.stderr.encoding=UTF-8'
+]
+
+/** 注册以指定配置文件启动的任务；工作目录固定为 server/。 */
+def registerRunTask = { String taskName, String configFile, String desc ->
+    tasks.register(taskName, JavaExec) {
+        group = 'application'
+        description = desc
+        dependsOn 'classes'
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass = 'com.tendonai.backend.Main'
+        jvmArgs = jvmArgsUtf8
+        workingDir = projectDir
+        args = [configFile]
+        standardInput = System.in
+    }
+}
+
+registerRunTask('runDemo', 'config.demo.properties', '演示模式启动（内存存储，无需 MySQL）')
+registerRunTask('runMysql', 'config.properties', 'MySQL 模式启动（读取本机未跟踪配置）')
+
+tasks.named('run', JavaExec) {
+    workingDir = projectDir
+    standardInput = System.in
+}
+
+/** fat jar：把 JDBC 驱动打进去，java -jar 即可运行。 */
+tasks.named('jar') {
+    archiveFileName = 'tendonai-server.jar'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from {
+        configurations.runtimeClasspath.filter { it.name.endsWith('.jar') }
+                .collect { zipTree(it) }
+    }
+    manifest {
+        attributes 'Main-Class': 'com.tendonai.backend.Main'
+    }
+}
+
+/** 组装可直接运行的目录：jar + 演示配置 + web/ + sql/（不含本机 config.properties）。 */
+tasks.register('installRuntime', Copy) {
+    group = 'distribution'
+    description = '组装 build/runtime（jar + 配置 + web + sql）'
+    dependsOn 'jar'
+    from(tasks.named('jar')) { rename { 'tendonai-server.jar' } }
+    from('config.demo.properties')
+    from('config.example.properties')
+    from('web') { into 'web' }
+    from('sql') { into 'sql' }
+    into layout.buildDirectory.dir('runtime')
+}

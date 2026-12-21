@@ -7,7 +7,11 @@ Java 17+ 编写的轻量后端：登录授权、医生工作台、数据运营�
 
 ```
 server/
-├── start.bat                       启动脚本（JDK 17+ 自动探测，chcp 65001，相对路径）
+├── start.bat                       快速启动脚本（JDK 17+ 自动探测，chcp 65001，相对路径）
+├── build.gradle                    Gradle 构建脚本（Groovy DSL，Java 17，零第三方框架）
+├── settings.gradle / gradle.properties
+├── gradlew / gradlew.bat            Gradle 8.9 Wrapper（与 Android_app 同版本，无需另装 Gradle）
+├── gradle/wrapper/                  Wrapper jar 与分发配置
 ├── config.example.properties       MySQL 模式配置模板（提交到仓库；复制为 config.properties 后填写）
 ├── config.demo.properties          演示配置：auth.store=memory，无需 MySQL
 ├── config.properties               本机真实配置（已在 .gitignore 中，不入库！）
@@ -68,6 +72,26 @@ start.bat config.properties
 - 启动日志出现 `存储模式 mysql，数据库 可用` 即成功；`db.autoInit=true` 会执行 `sql/*.sql`（`CREATE TABLE IF NOT EXISTS`，可重复执行），
   并补齐演示医生与演示患者账号。
 - `bootstrap.admin.*` 只在 `admin_user` 为空时创建管理员，已有账号不会被覆盖；改已有管理员口令请直接操作数据库。
+
+### Gradle 构建与运行（Groovy DSL）
+
+`server/` 独立配置了 Gradle 8.9 + Groovy DSL（`build.gradle`），与 `Android_app/` 共用同一 Wrapper 分发包，无需另装 Gradle。
+`start.bat` 仍保留原 javac 直启方式（双击秒启），两种构建并存。
+
+```bat
+cd server
+gradlew build                              :: 编译并打 fat jar（含 MySQL JDBC 驱动）
+gradlew runDemo                            :: 演示模式启动（无需 MySQL）
+gradlew runMysql                           :: MySQL 模式启动（读取本机 config.properties）
+gradlew run --args=config.demo.properties  :: 自定义配置文件
+gradlew installRuntime                     :: 组装 build/runtime
+cd build/runtime && java -jar tendonai-server.jar config.demo.properties
+```
+
+- `build.gradle` 设置 `options.release = 17`，即便宿主是 JDK 21/25，产物仍兼容 JDK 17。
+- `gradle.properties` 中 `org.gradle.java.home=../.tools/jdk17/jdk-17.0.21.1+2` 指向仓库自带 JDK 17
+  （Gradle 8.9 的 Groovy 编译器不支持 JDK 25）；换机器若没有该目录，删掉这一行或改成本机 JDK 17/21 路径。
+- `build/`、`build/.gradle/` 与 `server/.gradle/` 均已忽略，不入库。
 
 ## 配置项（见 `config.example.properties`）
 

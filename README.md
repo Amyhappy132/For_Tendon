@@ -94,6 +94,9 @@ start.bat
 
 演示数据在内存中，重启即清空。
 
+也可用 Gradle（Groovy DSL，`server/build.gradle`）构建/启动：`cd server && gradlew build`、
+`gradlew runDemo`、`gradlew installRuntime`；详见 `server/README.md`。
+
 ### 2. 后端 · MySQL 模式
 
 ```sql
