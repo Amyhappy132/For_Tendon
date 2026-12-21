@@ -16,11 +16,16 @@ server/
 │   ├── tendonai_schema.sql         腕带监测、评估等业务表
 │   ├── backend_auth.sql            admin_user / app_user / app_credential / user_profile / login_audit / consent_record
 │   ├── consult.sql                 doctor_profile / consult_thread / consult_thread_message
-│   └── lan_sync.sql                device_session / device_record / device_alert
+│   ├── lan_sync.sql                device_session / device_record / device_alert
+│   ├── edu_content.sql             科普视频/文章与阅读记录（含 8 条幂等种子）
+│   └── motion_feature.sql          动作衍生特征 wrist_motion_feature 与设备事件 device_event
 ├── web/                            登录页、医生工作台、运营中心（静态 HTML/CSS/JS）
+│   ├── assets/console.css          Wrist Guard Console 风格（移植自 pc/ 子树）
+│   └── media/                      科普视频与封面静态目录（支持 Range 206）
 └── src/main/java/com/tendonai/backend/
     ├── Main.java                   入口、路由分发、网页登录/App 登录/资料/看板
-    ├── LanApi.java                 局域网同步与 AI 代理接口
+    ├── LanApi.java                 局域网同步、特征/事件上报与 AI 代理接口
+    ├── EduContent.java             科普内容读写与缓存增量接口
     ├── Chat.java                   医患问诊、医生列表
     ├── Ai.java                     Ollama / DeepSeek 代理
     ├── DashboardData.java          医护/运营看板数据
@@ -119,7 +124,22 @@ start.bat config.properties
 
 路由细节见 `Main.java` 的 `consultApi` / `doctorChatApi`，表结构见 `sql/consult.sql`。
 
-### 局域网同步与 AI（`LanApi.java`）
+### 科普内容（`EduContent.java`，表 `edu_content` / `edu_content_read`）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/edu/content` | 公开读取已发布内容；`kind=video\|article`、`q=` 搜索、`since=` 按 `updated_at` 增量 |
+| GET | `/api/edu/content/{id}` | 详情并累计阅读/播放次数、写一条阅读记录 |
+| GET | `/api/edu/content?all=1` | 管理员读取全部状态（含 draft/offline） |
+| POST | `/api/edu/content` | 管理员新建内容；`coverUrl`/`mediaUrl` 仅允许 `/media/` 或 `http(s)://` |
+| PUT | `/api/edu/content/{id}` | 管理员局部更新（version +1） |
+| DELETE | `/api/edu/content/{id}` | 管理员软下架（`status=offline`） |
+
+媒体文件放 `web/media/`，通过 `/media/<文件名>` 访问。`HttpUtil.file()` 支持 png/jpg/webp/gif/svg/mp4/webm MIME
+与 HTTP Range（206 Partial Content），Android `VideoView` 可拖动进度；后期迁对象存储只需改 `mediaUrl`/`coverUrl`。
+无 MySQL 时接口退回内存种子数据（与 App `strings.xml` 8 条一致），便于演示模式联调。
+
+### 局域网同步、动作特征与 AI（`LanApi.java`）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -127,6 +147,8 @@ start.bat config.properties
 | POST | `/api/sessions` | 建/复用监测会话 `{client_id, source, started_at}` |
 | POST | `/api/records:batch` | 批量上传采样记录 `{session_id, records:[...]}` |
 | POST | `/api/alerts` | 上传告警 |
+| POST | `/api/motion/feature` | 每 10 秒上报动作衍生特征（角速度/周期/yaw/微颤/复合暴露/数据质量） |
+| POST | `/api/device/event` | 固件 ABCF 上行事件（振动/热敷/校准/NTC/I2C/理疗会话） |
 | GET | `/api/ai/status` | AI 是否已配置、当前 provider / model（不含 Key） |
 | POST | `/api/ai/chat` | `{messages:[{role, content}]}` → `{ok, content}`；模型异常返回 `ok:false, error, msg` |
 

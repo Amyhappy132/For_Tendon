@@ -13,6 +13,7 @@ TendonAI 是「可穿戴双 MPU6050 腕带 + Android App + Java 后端 + 医护�
 | `Android_app/` | 安卓 App：首页 / 理疗 / 手环 / 科普·咨询 / 我的，含 BLE 采集、AI 建议与问诊、登录与资料同步 | Java, minSdk 26, targetSdk 34, ViewBinding |
 | `server/` | Java 后端：登录授权、医生工作台、运营中心、医患问诊、局域网同步、AI 代理、MySQL 数据层 | JDK 17+, `com.sun.net.httpserver`, JDBC，零第三方框架 |
 | `hardware/` | ESP32-C3 双 MPU6050 腕关节姿态固件 + 加热模块，100Hz 融合、50Hz BLE 回传 | PlatformIO, Arduino, NimBLE |
+| `pc/` | Wrist Guard Console 桌面三件套子树（`subtree/pc`）：患者端 / 医生端 / 管理端；其医生端与管理端视觉风格已移植到 `server/web` | Python 3.13, Electron 31, 原生 HTML/JS |
 | `遗留问题清单.txt` | 待修技术债与「屎山」风险盘点（P0/P1/P2）与整治顺序 | 文本 |
 
 归档/参考目录（**不要在这里改代码**）：
@@ -23,7 +24,7 @@ TendonAI 是「可穿戴双 MPU6050 腕带 + Android App + Java 后端 + 医护�
 
 ## 开发约定
 
-1. **只在这里改代码。** 旧仓库、`esp32/`、`java-native/` 都不要再提交业务改动。
+1. **只在这里改代码。** 旧仓库、`esp32/`、`java-native/` 都不要再提交业务改动；`pc/` 为 `subtree/pc` 引入的独立子树，如需更新用 `git subtree pull --prefix=pc origin subtree/pc`。
 2. 跨端改动放在同一个提交里（例如「后端加接口 + 安卓端调用」），避免只改一半。
 3. 提交信息用中文，前缀 `feat` / `fix` / `docs` / `chore`，必要时在正文写清影响的端。
 4. **不要提交本机配置与口令**：`server/config.properties`、`Android_app/local.properties`、`.tools/` 均已忽略。
@@ -34,26 +35,36 @@ TendonAI 是「可穿戴双 MPU6050 腕带 + Android App + Java 后端 + 医护�
 
 - **首页**：腕带实时数据看板、今日建议。今日建议优先由远端模型根据真实腕带指标生成（「AI 思考中…」状态），
   未登录/超时/失败自动回落本地规则建议，并按「日期 + 指标签名」缓存。
-- **理疗**：加热控制与装置反馈（对应固件 `0xBC`/`0xBE` 等指令帧）。
+- **理疗**：加热控制与装置反馈（对应固件 `0xBC`/`0xBE` 等指令帧）；`0xBE` 可开启 112 字节原始 IMU 扩展帧。
 - **手环**：BLE 连接、实时姿态、蓝牙链路诊断（`状态 → 权限/蓝牙 → CCCD 订阅 → 通知块 → 有效帧 → 最近一帧`）。
 - **科普 · 咨询**（`EduConsultFragment`）：同一容器内上下比例分屏，中间把手可拖动（四档吸附）、点击切换全屏；
   上半部分是科普视频横滑与图文列表（搜索过滤、全屏文章/视频详情页），下半部分是咨询面板（AI / 人工问诊、
   非对话区可折叠、分屏比例持久化）。未登录点咨询会跳转「我的」页登录。
+  科普内容由 `EduContentRepository` 从后端 MySQL `edu_content` 拉取并本地缓存，断网回落 `strings.xml` 内置 8 条；
+  文章支持网络封面与来源/审核署名，视频支持 MediaController 进度拖动、封面海报与加载失败提示。
+- **动作特征**：`MotionFeatures` 从现有双 MPU6050 帧补算角速度/角加速度峰值、往复周期、yaw、
+  高频微颤、复合姿态暴露、最长不良姿态与数据质量分，每 10 秒上报 `/api/motion/feature`。
 - **我的**：账号卡点击弹出登录（云端登录 + 可折叠的「高级：同步腕带数据到电脑」局域网配对）；资料编辑与云端同步；退出登录。
 
 ### 后端（`server/`）
 
 - 账号：管理员/医生网页登录（`/api/auth/login`）、App 注册与登录（`/api/auth/register`、`/api/auth/app-login`，登录即写授权记录）、
   PBKDF2 口令、内存会话（Cookie + Bearer 双形态）、同 IP 失败限流。
-- 医护网页：`/login`、`/doctor`（医生工作台）、`/operation`（运营中心）。
+- 医护网页：`/login`、`/doctor`（医生工作台）、`/operation`（运营中心 + 科普内容管理）。
+  医生端与管理端采用 `pc/` 子树的 Wrist Guard Console 视觉风格（白色/深色侧边栏，样式在 `web/assets/console.css`）。
 - 医患问诊：患者选医生、提问，医生工作台回复，App 5 秒增量轮询。
-- 局域网同步：`/api/patients/me`、`/api/sessions`、`/api/records:batch`、`/api/alerts`（诊断数据上报与告警）。
+- 局域网同步：`/api/patients/me`、`/api/sessions`、`/api/records:batch`、`/api/alerts`，
+  以及 `/api/motion/feature`（动作特征）、`/api/device/event`（固件事件闭环）。
+- 科普内容：`/api/edu/content`（公开读，支持 kind/q/since 增量；管理员 `all=1` 读草稿与下架、POST/PUT/DELETE 维护），
+  媒体文件放 `server/web/media`，通过 `/media/*` 提供 MIME 与 HTTP Range（206）断点播放，后期可直接把 URL 迁到对象存储。
 - AI 代理：`/api/ai/status`、`/api/ai/chat`，支持远端 Ollama（`deepseek-r1:7b`，`think=false`）或 DeepSeek；Key 只在服务端。
 - 两种存储模式：`auth.store=mysql` 或 `memory`（内存演示，重启清空，不需要 MySQL）。
 
 ### 固件（`hardware/`）
 
 - 双 MPU6050 姿态融合（100Hz）、BLE 50Hz 64 字节帧 + CRC、振动/姿势提醒、NTC+PID 加热与安全保护。
+- `0xBE` 命令可开启 112 字节原始 IMU 扩展帧（追加两片 MPU6050 原始 acc/gyro）；
+  ABCF 状态帧 `[12..14]` 回传设备事件码（振动/热敷/校准/NTC/I2C/理疗会话）、电量与 I2C 失败计数。
 - 接线、协议、调试与加热整定见 `hardware/README.md`、`hardware/docs/PROTOCOL.md`、`hardware/docs/DEBUG.md`、`hardware/docs/HEATER.md`。
 
 ## 运行环境

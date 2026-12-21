@@ -3,51 +3,59 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>医生工作台 · TendonAI</title>
-  <link rel="stylesheet" href="/assets/app.css">
+  <title>腱鞘炎智能护腕 · 医生工作台</title>
+  <link rel="stylesheet" href="/assets/console.css">
 </head>
 <body>
-<div class="wrap">
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark">腱</div>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand" onclick="toggleSidebar()" title="折叠/展开侧边栏">
+      <div class="brand-icon">腱</div>
       <div class="brand-text">
-        <strong>TendonAI 医护平台</strong>
-        <span>Clinical Console</span>
+        <div class="brand-name">Wrist Guard</div>
+        <div class="brand-sub">DOCTOR CONSOLE</div>
       </div>
     </div>
-    <nav class="nav">
-      <a href="/doctor" class="active">工作台</a>
-      <a href="/operation" id="opLink" hidden>运营中心</a>
-    </nav>
-    <div class="actions">
+    <div class="sidebar-nav">
+      <div class="nav-label">临床工作台</div>
+      <a href="/doctor" class="nav-item active"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span class="nav-text">数据总览</span></a>
+      <a href="#consult" class="nav-item"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-6a8 8 0 0 1 8-8h2a8 8 0 0 1 8 3z"/></svg><span class="nav-text">患者咨询</span></a>
+      <a href="#alerts" class="nav-item"><svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3z"/><path d="M12 9v5"/><path d="M12 17.5h.01"/></svg><span class="nav-text">风险预警</span></a>
+      <div class="nav-label" id="opNavLabel" hidden>平台管理</div>
+      <a href="/operation" id="opLink" class="nav-item" hidden><svg viewBox="0 0 24 24"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20v-4"/></svg><span class="nav-text">运营与科普管理</span></a>
+    </div>
+    <div class="sidebar-foot">
       <div class="user-chip">
         <div class="avatar" id="chipAvatar">医</div>
-        <div class="who"><b id="chipName">加载中</b><span id="chipRole">DOCTOR</span></div>
+        <div class="who foot-text"><b id="chipName">加载中</b><span id="chipRole">DOCTOR</span></div>
       </div>
-      <button class="ghost-btn" onclick="logout()">退出登录</button>
+      <button class="ghost-btn foot-text" onclick="logout()">退出登录</button>
     </div>
-  </header>
-
-  <div class="page-head">
-    <div>
-      <div class="kicker">Doctor Workspace</div>
-      <h1>医生工作台</h1>
+  </aside>
+  <main class="content">
+    <div class="wrap">
+      <div class="page-head">
+        <div>
+          <div class="kicker">Doctor Workspace</div>
+          <h1>医生工作台</h1>
+        </div>
+        <div class="head-meta">
+          <span class="live-dot"></span><span id="headTime">数据加载中…</span>
+        </div>
+      </div>
+      <div id="root"><div class="loading">正在加载看板数据…</div></div>
+      <p class="note" id="sourceNote"></p>
+      <div class="footer">
+        <span>TendonAI 腱鞘炎智能护腕</span>
+        <span>医生端仅可见在管患者数据</span>
+        <span>数据仅供临床参考，不替代诊断</span>
+      </div>
     </div>
-    <div class="head-meta">
-      <span class="live-dot"></span><span id="headTime">数据加载中…</span>
-    </div>
-  </div>
-
-  <div id="root"><div class="loading">正在加载看板数据…</div></div>
-  <p class="note" id="sourceNote"></p>
-  <div class="footer">
-    <span>TendonAI 腱鞘炎智能护腕</span>
-    <span>医生端仅可见在管患者数据</span>
-    <span>数据仅供临床参考，不替代诊断</span>
-  </div>
+  </main>
 </div>
-
+<script>
+  function toggleSidebar() { document.getElementById('sidebar').classList.toggle('collapsed'); }
+</script>
 <script src="/assets/common.js"></script>
 <script>
   const $ = id => document.getElementById(id);
@@ -65,7 +73,7 @@
     $('chipName').textContent = me.name || me.account;
     $('chipRole').textContent = me.role === 'ADMIN' ? 'ADMIN' : 'DOCTOR';
     $('chipAvatar').textContent = initials(me.name || me.account);
-    if (me.role === 'ADMIN') $('opLink').hidden = false;
+    if (me.role === 'ADMIN') { $('opLink').hidden = false; $('opNavLabel').hidden = false; }
 
     const r = await api('/api/dashboard/doctor');
     if (r.status !== 200) {
@@ -114,7 +122,7 @@
         ${kpi('alert', '异常预警', s.alerts, '条', '需人工介入', '需处理', true)}
       </div>
 
-      <div class="grid cols">
+      <div class="grid cols" id="alerts">
         <div class="card span-8">
           <div class="card-head">
             <div><h3>护腕佩戴依从率趋势</h3><p>近 7 天患者平均每日佩戴时长达标率</p></div>
@@ -163,7 +171,7 @@
         </div>
       </div>
 
-      <div class="card" style="margin-top:16px">
+      <div class="card" id="consult" style="margin-top:16px">
         <div class="card-head">
           <div><h3>患者咨询</h3><p>App 上患者指定向你提的问题；回复后对方 App 轮询即可看到</p></div>
           <span class="pill" id="consultPill">加载中</span>

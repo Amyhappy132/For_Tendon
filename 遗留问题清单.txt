@@ -178,3 +178,36 @@ TendonAI 遗留问题与「屎山」风险清单
 [文档]
 - 重写 README.md（目录/功能/运行/账号/配置/AI 链路/安全清单/FAQ/缺口）；
 - 重写 server/README.md（目录/启动/配置/认证会话/接口一览/AI 代理/安全/边界）。
+
+============================================================
+六、功能扩展记录（2026-12-21）
+============================================================
+
+[科普内容云端化]
+- MySQL 新增 server/sql/edu_content.sql（edu_content + edu_content_read，含 8 条幂等种子）并加入 DB.initSchema。
+- 后端新增 EduContent.java：GET /api/edu/content（kind/q/since 增量）、GET /api/edu/content/{id}（阅读+1）、
+  管理员 POST/PUT/DELETE（精确白名单校验 coverUrl/mediaUrl），管理端 operation.html 增加「科普内容管理」面板。
+- HttpUtil.file() 补 image/video MIME 与 HTTP Range（206），媒体放 server/web/media，后期可直接迁对象存储。
+- Android 新增 EduContent/EduContentRepository（云端拉取 → 本地缓存 → strings.xml 内置兜底），
+  EduConsultFragment 改为数据驱动列表，ArticleDetailActivity 支持网络封面与来源署名，
+  VideoDetailActivity 接入 EXTRA_VIDEO_URL + MediaController + 错误回退 + 海报。
+
+[PC 子树与网页风格]
+- 从 origin/subtree/pc 以 git subtree add --prefix=pc 引入根目录（与 Android_app/server/hardware 同级）。
+- server/web/assets/console.css 移植 Wrist Guard Console 设计系统；doctor.html 白色侧边栏、
+  operation.html 深色侧边栏（#0f1c33），保留原有 /api/* 功能并新增科普管理。
+
+[传感器能力 A（零硬件改动）]
+- 新增 MotionFeatures.java：角速度/角加速度峰值、往复周期、yaw(q0补算)、高频微颤 RMS、
+  复合姿态暴露、最长不良姿态、低负荷间歇、帧序号/间隔数据质量分；接入 Metrics/MetricsStore。
+- DeviceReporter 每 10 秒上报 /api/motion/feature → wrist_motion_feature 表。
+
+[传感器能力 B（固件小改）]
+- 固件新增 0xBE 诊断命令：可开启 112 字节 0xAA 扩展帧（追加两片 MPU6050 原始 acc/gyro，默认关闭不破坏老链路）。
+- ABCF 状态帧 [12..14] 回传事件码（振动/热敷/校准/NTC/I2C/理疗会话）、电量与 I2C 失败计数；
+  App BleProtocol 解析并上报 /api/device/event → device_event 表。
+
+[验证]
+- Android_app/build.bat BUILD SUCCESSFUL；server javac 编译通过，演示模式接口回归通过；
+- hardware 通过 PlatformIO 编译（Successfully created ESP32-C3 image）。
+- 仍未完成：P0-2 本机 MySQL 凭据、P2 清仓库与自动化测试。

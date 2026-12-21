@@ -1,6 +1,8 @@
 package com.example.tendonai.data;
 
 import android.content.Context;
+
+import com.example.tendonai.ble.BleProtocol;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
@@ -82,6 +84,8 @@ public final class DeviceReporter {
     private volatile boolean running;
     private volatile long retryDelay = RETRY_MIN_MS;
     private long lastSampleAt;
+    /** 每 10 个 1Hz 样本（10 秒）上报一次动作衍生特征。 */
+    private int sampleCounter;
 
     private DeviceReporter(Context appContext) {
         this.app = appContext;
@@ -181,6 +185,62 @@ public final class DeviceReporter {
             }
         }
         if (pending() >= FLUSH_THRESHOLD) flushAsync();
+        if (++sampleCounter % 10 == 0) io.execute(() -> reportFeatureOnce(m));
+    }
+
+    /** 上报 MotionFeatures 的累计动作特征（静态负荷、动态冲击、复合暴露、数据质量）。 */
+    private void reportFeatureOnce(Metrics m) {
+        if (!BackendConfig.loggedIn(app)) return;
+        try {
+            JSONObject f = new JSONObject();
+            f.put("session_id", sessionId());
+            f.put("peakAngVel", round1(m.peakAngVel));
+            f.put("peakAngAcc", round1(m.peakAngAcc));
+            f.put("avgYaw", round1(m.avgYaw));
+            f.put("tremorEnergy", round2(m.tremorEnergy));
+            f.put("cycles", m.cycles);
+            f.put("deviationComboMs", m.deviationComboMs);
+            f.put("maxStaticMs", m.maxStaticMs);
+            f.put("restMs", m.restMs);
+            f.put("dataQuality", m.dataQuality);
+            f.put("side", side());
+            LanClient.Resp r = LanClient.pushMotionFeature(app, f);
+            if (r.code == 401) {
+                BackendConfig.clearToken(app);
+                running = false;
+                main.removeCallbacks(sampleTask);
+            }
+        } catch (Exception ignored) {
+            // 特征上报失败不影响 1Hz 主记录
+        }
+    }
+
+    /** 将固件 ABCF 状态帧携带的事件码上报后端（干预闭环与设备运维）。 */
+    public void reportDeviceEvent(BleProtocol.AlertStatus status) {
+        if (status == null || status.eventCode == BleProtocol.EVENT_NONE) return;
+        if (!BackendConfig.loggedIn(app)) return;
+        io.execute(() -> {
+            try {
+                JSONObject e = new JSONObject();
+                e.put("session_id", sessionId());
+                e.put("eventCode", status.eventCode);
+                e.put("batteryPct", status.batteryPct);
+                e.put("i2cFailures", status.i2cFailures);
+                e.put("jointDeg", round1(status.jointDeg));
+                LanClient.Resp r = LanClient.pushDeviceEvent(app, e);
+                if (r.code == 401) {
+                    BackendConfig.clearToken(app);
+                    running = false;
+                    main.removeCallbacks(sampleTask);
+                }
+            } catch (Exception ignored) {
+                // 事件上报失败不影响实时提醒
+            }
+        });
+    }
+
+    private static double round2(float v) {
+        return Math.round(v * 100.0) / 100.0;
     }
 
     private static double round1(float v) {

@@ -93,14 +93,73 @@ public final class HttpUtil {
             case ".js" -> "application/javascript; charset=utf-8";
             case ".json" -> "application/json; charset=utf-8";
             case ".svg" -> "image/svg+xml";
+            case ".png" -> "image/png";
+            case ".jpg", ".jpeg" -> "image/jpeg";
+            case ".webp" -> "image/webp";
+            case ".gif" -> "image/gif";
+            case ".ico" -> "image/x-icon";
+            case ".mp4" -> "video/mp4";
+            case ".webm" -> "video/webm";
             default -> "application/octet-stream";
         };
+        long size = Files.size(path);
+        long from = 0;
+        long to = size - 1;
+        boolean partial = false;
+        String range = ex.getRequestHeaders().getFirst("Range");
+        if (range != null && range.startsWith("bytes=")) {
+            String spec = range.substring(6).split(",")[0].trim();
+            int dash = spec.indexOf('-');
+            try {
+                if (dash > 0) {
+                    from = Long.parseLong(spec.substring(0, dash).trim());
+                    to = dash < spec.length() - 1
+                            ? Math.min(size - 1, Long.parseLong(spec.substring(dash + 1).trim()))
+                            : size - 1;
+                } else if (dash == 0 && spec.length() > 1) {
+                    long suffix = Long.parseLong(spec.substring(1).trim());
+                    from = Math.max(0, size - suffix);
+                    to = size - 1;
+                }
+                if (from < 0 || from >= size || from > to) {
+                    ex.getResponseHeaders().set("Content-Range", "bytes */" + size);
+                    ex.sendResponseHeaders(416, -1);
+                    return;
+                }
+                partial = true;
+            } catch (NumberFormatException ignored) {
+                from = 0;
+                to = size - 1;
+                partial = false;
+            }
+        }
         ex.getResponseHeaders().set("Content-Type", type);
+        ex.getResponseHeaders().set("Accept-Ranges", "bytes");
         ex.getResponseHeaders().set("Cache-Control", "no-cache");
         cors(ex);
-        ex.sendResponseHeaders(200, Files.size(path));
+        boolean head = "HEAD".equals(ex.getRequestMethod());
+        long length = to - from + 1;
+        if (partial) {
+            ex.getResponseHeaders().set("Content-Range", "bytes " + from + "-" + to + "/" + size);
+            ex.sendResponseHeaders(206, head ? -1 : length);
+        } else {
+            ex.sendResponseHeaders(200, head ? -1 : size);
+        }
+        if (head) return;
         try (InputStream in = Files.newInputStream(path); var os = ex.getResponseBody()) {
-            in.transferTo(os);
+            if (from > 0) in.skipNBytes(from);
+            if (!partial) {
+                in.transferTo(os);
+            } else {
+                long remaining = length;
+                byte[] buf = new byte[8192];
+                while (remaining > 0) {
+                    int n = in.read(buf, 0, (int) Math.min(buf.length, remaining));
+                    if (n < 0) break;
+                    os.write(buf, 0, n);
+                    remaining -= n;
+                }
+            }
         }
     }
 

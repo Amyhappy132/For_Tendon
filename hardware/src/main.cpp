@@ -46,7 +46,18 @@
 //================================================================
 
 static const uint8_t FRAME_HEADER = 0xAA;
-static const uint8_t FRAME_LEN    = 64;  // 扩展帧：增加 roll/pitch 字段
+static const uint8_t FRAME_LEN    = 64;  // 基础帧：增加 roll/pitch 字段
+// 原始 IMU 扩展帧（App 用 0xBE 命令开启后生效）：
+//   [0..63]  与基础帧完全一致（老 App 仍可按 64 字节解析）
+//   [64..75] s0 原始加速度 fax/fay/faz + 陀螺 fgx/fgy/fgz（6 × float32 LE）
+//   [76..87] s1 同上（6 × float32 LE）
+//   [88..110] 保留
+//   [111]    CRC8 = sum[64..110]（[63] 仍为 sum[1..54]，保持向后兼容）
+static const uint8_t FRAME_EXT_LEN  = 112;
+static const uint8_t OFFSET_RAW_IMU = 64;
+static const uint8_t OFFSET_CRC_EXT = 111;
+static bool     rawImuEnabled    = false;  // 默认关闭，避免 MTU 较小的链路分包
+static uint8_t  pendingEventCode = 0;      // 最近一次设备事件码（由 ABCF 状态帧带出）
 
 // 采样 / 融合 / 回传周期：50Hz（dt 用 micros() 实测，精准无抖动）
 static const uint32_t TICK_INTERVAL_MS = 20;
@@ -134,6 +145,7 @@ static float    alertLastDeg   = 0.0f;    // 最近一次关节角（状态帧�
 // 0xBC / 0xBD 设置帧的处理要访问 gHeater、pCharAlert（定义在后面），先声明
 void applyTherapyFrame(const std::string& f);
 void applyAlertFrame(const std::string& f);
+void applyDiagnosticsFrame(const std::string& f);
 
 // ============================================================
 // 解析客户端的指令帧
@@ -215,6 +227,7 @@ static uint16_t frameCount = 0;   // monotonically increasing, wraps at 65536
 static uint32_t diagFrames = 0;   // 诊断用：这一秒发出的帧数
 static uint32_t diagI2cFail = 0;  // 诊断用：这一秒 I2C 读失败次数
 static uint32_t diagNotifyFail = 0;  // 诊断用：这一秒 notify 返回 false 的次数
+static int      i2cFailStreak  = 0;  // 连续 I2C 读失败次数（ABCF [14] 上报）
 // 手机是否真的写了 CCCD 订阅通知。
 // 必须单独跟踪：NimBLE 的 notify() 在没有任何订阅者时依然返回 true
 // （内部走 ble_gatts_chr_updated，rc 恒为 0），只看返回值会误判成"发得很正常"。
@@ -323,6 +336,8 @@ class instrumentCallbacks : public NimBLECharacteristicCallbacks {
             applyTherapyFrame(value);             // 理疗设置（温度 / 脉冲 / 会话）
         } else if (!value.empty() && (uint8_t)value[0] == 0xBD) {
             applyAlertFrame(value);               // 姿势提醒设置（开关 / 阈值 / 持续）
+        } else if (!value.empty() && (uint8_t)value[0] == 0xBE) {
+            applyDiagnosticsFrame(value);         // 原始 IMU 扩展帧开关（0xBE）
         }
     }
 };
@@ -632,7 +647,7 @@ static void imuStep(Imu& s, float dt, float ax, float ay, float az, float gx, fl
 //   roll / pitch      —— 近端传感器姿态相对中立姿态的偏差（度）
 // ============================================================
 void sendFrame(const float qJoint[4], float jointDeg, float roll, float pitch) {
-    uint8_t frame[FRAME_LEN];
+    uint8_t frame[FRAME_EXT_LEN];
     memset(frame, 0, sizeof(frame));   // 未写到的字节必须是 0，不能留栈上垃圾
     frame[0] = FRAME_HEADER;
 
@@ -672,7 +687,23 @@ void sendFrame(const float qJoint[4], float jointDeg, float roll, float pitch) {
     }
     frame[63] = crc;
 
-    pCharacteristic->setValue(frame, FRAME_LEN);
+    if (rawImuEnabled) {
+        // App 通过 0xBE 开启：追加两片 MPU6050 的低通原始 acc/gyro，供冲击频谱与加速度差计算
+        const float raw[12] = {
+            s0.fax, s0.fay, s0.faz, s0.fgx, s0.fgy, s0.fgz,
+            s1.fax, s1.fay, s1.faz, s1.fgx, s1.fgy, s1.fgz
+        };
+        for (uint8_t i = 0; i < 12; i++) {
+            memcpy(&frame[OFFSET_RAW_IMU + i * 4], &raw[i], 4);
+        }
+        uint8_t crcExt = 0;
+        for (uint8_t i = OFFSET_RAW_IMU; i < OFFSET_CRC_EXT; i++) {
+            crcExt = (crcExt + frame[i]) & 0xFF;
+        }
+        frame[OFFSET_CRC_EXT] = crcExt;
+    }
+
+    pCharacteristic->setValue(frame, rawImuEnabled ? FRAME_EXT_LEN : FRAME_LEN);
     if (!pCharacteristic->notify()) diagNotifyFail++;
 }
 
@@ -756,14 +787,15 @@ void applyTherapyFrame(const std::string& f) {
     }
 
     if (targetC)          gHeater.setTargetC((float)targetC);
-    if (flags & 0x01)     gHeater.setEnabled(true);
-    if (flags & 0x02)     gHeater.setEnabled(false);
+    if (flags & 0x01)     { gHeater.setEnabled(true);  pendingEventCode = 2; }
+    if (flags & 0x02)     { gHeater.setEnabled(false); pendingEventCode = 2; }
 
     const uint32_t now = millis();
     if (flags & 0x04) {
         uint32_t s = sessionSec ? sessionSec : 600;
         if (s > VIB_SESSION_MAX_S) s = VIB_SESSION_MAX_S;
         vibSession    = true;
+        pendingEventCode = 6;
         vibSessionEnd = now + s * 1000u;
         vibNextPulse  = now;            // 立刻来第一下，用户按了就有反馈
         Serial.printf("[T] 会话开始 %lus：脉冲 %ums，间隔 %ums\n",
@@ -777,10 +809,32 @@ void applyTherapyFrame(const std::string& f) {
     }
 
     if ((flags & 0x01) && !gHeater.ntcPresent()) {
+        pendingEventCode = 4;
         Serial.println("[T] 注意：NTC 未安装/断线，热敷不会启动（状态会显示 NTC未安装）");
     }
 }
 
+
+// 0xBE 诊断扩展设置帧（16 字节，WRITE 到 INS 特征）
+//   [0]      0xBE
+//   [1]      flags: bit0 开启 0xAA 原始 IMU 扩展帧(112B) / bit1 关闭
+//   [2..14]  保留
+//   [15]     CRC8 = sum[0..14] mod 256
+void applyDiagnosticsFrame(const std::string& f) {
+    if (f.size() < 16) { Serial.println("[D] 帧长不足 16，忽略"); return; }
+    uint8_t crc = 0;
+    for (int i = 0; i < 15; i++) crc = (uint8_t)(crc + (uint8_t)f[i]);
+    if ((uint8_t)f[15] != crc) {
+        Serial.printf("[D] CRC 错误 %02X != %02X，已忽略\n", (uint8_t)f[15], crc);
+        return;
+    }
+    const uint8_t flags = (uint8_t)f[1];
+    if (flags & 0x01) rawImuEnabled = true;
+    if (flags & 0x02) rawImuEnabled = false;
+    Serial.printf("[D] 原始 IMU 扩展帧 %s（%u 字节/帧）\n",
+                  rawImuEnabled ? "开启" : "关闭",
+                  (unsigned)(rawImuEnabled ? FRAME_EXT_LEN : FRAME_LEN));
+}
 
 // ============================================================
 // 姿势提醒（久弯震动）
@@ -857,6 +911,7 @@ static void updatePostureAlert(uint32_t now, float joint, float roll, float pitc
     isvibrating     = true;
     lastvirbatetime = now;
     alertNotified   = true;
+    pendingEventCode = 1;               // 姿势提醒振动事件
     if (alertCount < 255) alertCount++;
 
     Serial.printf("[P] 姿势超限 %.1fs（关节 %+.1f° 侧偏 %+.1f° 俯仰 %+.1f°）→ 震动 %lums，本次上电第 %u 次\n",
@@ -872,7 +927,10 @@ static void updatePostureAlert(uint32_t now, float joint, float roll, float pitc
 //   [4..5]   当前已持续 ms uint16 LE（超过 65.5s 封顶）
 //   [6..7]   提醒脉冲 ms uint16 LE
 //   [8..11]  当前关节角 float32 LE
-//   [12..14] 保留
+//   [12]     最近一次设备事件码（0=无 1=姿势提醒振动 2=热敷变化 3=校准完成
+//            4=NTC 未安装 5=I2C 连续失败 6=理疗会话 7=手动振动命令），发完清零
+//   [13]     电量百分比（255=未知，硬件暂无电量 ADC）
+//   [14]     i2cFailStreak 当前值（0~255）
 //   [15]     CRC8 = sum[0..14] mod 256
 static void sendAlertStatus() {
     if (pCharAlert == nullptr) return;
@@ -896,6 +954,11 @@ static void sendAlertStatus() {
 
     float deg = alertLastDeg;
     memcpy(&buf[8], &deg, 4);
+
+    buf[12] = pendingEventCode;
+    buf[13] = 255;                                  // 电量未知（无 ADC 引脚）
+    buf[14] = (uint8_t)(i2cFailStreak > 255 ? 255 : i2cFailStreak);
+    pendingEventCode = 0;                           // 本次事件已随状态帧发出
 
     uint8_t crc = 0;
     for (uint8_t i = 0; i < 15; i++) crc = (uint8_t)(crc + buf[i]);
@@ -1093,7 +1156,6 @@ void initMpu() {
 // 策略：连续失败 10 次（≈200ms）先静默 500ms（避免 50Hz 刷屏把串口灌满），
 //       每秒最多重建一次总线；10 秒内反复掉 3 次就把时钟从 400kHz 降到 100kHz。
 // ============================================================
-static int      i2cFailStreak    = 0;
 static uint32_t i2cCooldownUntil = 0;
 static uint32_t i2cRecoverAt     = 0;
 static uint32_t i2cLastRecoverAt = 0;
@@ -1266,6 +1328,7 @@ void loop() {
 
         // 连续失败到阈值才重建总线。加了 readImuRetry 后，偶发单次错误
         // 不会再触发重建；阈值从 10 提到 25，避免"重建完又立刻失败"的震荡。
+        if (attempted && i2cFailStreak == 25) pendingEventCode = 5;
         if (attempted && i2cFailStreak >= 25) {
             i2cCooldownUntil = now + 800;   // 800ms 内不再碰总线，压掉错误刷屏
             if (now - i2cRecoverAt >= 1000) {
@@ -1291,6 +1354,7 @@ void loop() {
                 calRoll = s0.roll; calPitch = s0.pitch;
                 calibrated = true;
                 calibrateReq = false;
+                pendingEventCode = 3;
                 Serial.println("[CAL] 已重校准：当前姿态 = 关节零位");
             } else if (!calibrated && bothStatic) {
                 bootStillCnt++;
@@ -1299,6 +1363,7 @@ void loop() {
                     calRoll = s0.roll; calPitch = s0.pitch;
                     bootStillCnt = 0;
                     calibrated = true;
+                    pendingEventCode = 3;
                     Serial.println("[CAL] 开机自动校准：当前姿态 = 关节零位");
                 }
             } else if (bothStatic) {

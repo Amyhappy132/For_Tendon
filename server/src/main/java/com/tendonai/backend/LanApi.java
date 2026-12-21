@@ -64,6 +64,8 @@ public final class LanApi {
             }
             case "/api/records:batch" -> pushRecords(ex, req, p);
             case "/api/alerts" -> pushAlert(ex, req, p);
+            case "/api/motion/feature" -> pushFeature(ex, req, p);
+            case "/api/device/event" -> pushDeviceEvent(ex, req, p);
             case "/api/ai/status" -> {
                 Map<String, Object> data = ok();
                 data.put("configured", Ai.configured());
@@ -194,6 +196,69 @@ public final class LanApi {
             row.put("tier", tier);
             row.put("message", message);
             memAlerts.add(row);
+            ok = true;
+        }
+        Map<String, Object> data = ok();
+        data.put("inserted", ok ? 1 : 0);
+        HttpUtil.json(ex, 200, data);
+    }
+
+    /** 动作衍生特征上报（MotionFeatures 每 10 秒一次）。 */
+    private static void pushFeature(HttpExchange ex, Map<String, Object> req, Principal p)
+            throws IOException {
+        boolean ok;
+        if (DB.available()) {
+            String sql = "INSERT INTO wrist_motion_feature"
+                    + "(user_id,session_id,peak_ang_vel,peak_ang_acc,avg_yaw,tremor_energy,"
+                    + "cycles,deviation_combo_ms,max_static_ms,rest_ms,data_quality,side)"
+                    + " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)";
+            try (Connection c = DB.connection(); PreparedStatement ps = c.prepareStatement(sql)) {
+                ps.setLong(1, p.id());
+                ps.setString(2, str(req, "session_id"));
+                ps.setFloat(3, (float) num(req, "peakAngVel"));
+                ps.setFloat(4, (float) num(req, "peakAngAcc"));
+                ps.setFloat(5, (float) num(req, "avgYaw"));
+                ps.setFloat(6, (float) num(req, "tremorEnergy"));
+                ps.setLong(7, (long) num(req, "cycles"));
+                ps.setLong(8, (long) num(req, "deviationComboMs"));
+                ps.setInt(9, (int) num(req, "maxStaticMs"));
+                ps.setLong(10, (long) num(req, "restMs"));
+                ps.setInt(11, (int) num(req, "dataQuality"));
+                ps.setString(12, str(req, "side"));
+                ok = ps.executeUpdate() == 1;
+            } catch (Exception e) {
+                System.err.println("[lan] 写入 wrist_motion_feature 失败: " + e.getMessage());
+                ok = false;
+            }
+        } else {
+            ok = true;
+        }
+        Map<String, Object> data = ok();
+        data.put("inserted", ok ? 1 : 0);
+        HttpUtil.json(ex, 200, data);
+    }
+
+    /** 固件上行事件（ABCF [12..14]），供干预闭环与设备运维回看。 */
+    private static void pushDeviceEvent(HttpExchange ex, Map<String, Object> req, Principal p)
+            throws IOException {
+        boolean ok;
+        if (DB.available()) {
+            String sql = "INSERT INTO device_event"
+                    + "(user_id,session_id,event_code,battery_pct,i2c_failures,joint_deg)"
+                    + " VALUES(?,?,?,?,?,?)";
+            try (Connection c = DB.connection(); PreparedStatement ps = c.prepareStatement(sql)) {
+                ps.setLong(1, p.id());
+                ps.setString(2, str(req, "session_id"));
+                ps.setInt(3, (int) num(req, "eventCode"));
+                ps.setInt(4, (int) num(req, "batteryPct"));
+                ps.setInt(5, (int) num(req, "i2cFailures"));
+                ps.setFloat(6, (float) num(req, "jointDeg"));
+                ok = ps.executeUpdate() == 1;
+            } catch (Exception e) {
+                System.err.println("[lan] 写入 device_event 失败: " + e.getMessage());
+                ok = false;
+            }
+        } else {
             ok = true;
         }
         Map<String, Object> data = ok();

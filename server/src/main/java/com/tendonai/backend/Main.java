@@ -38,6 +38,7 @@ public final class Main {
                 config.get("bootstrap.admin.display", "系统管理员"));
         seedDoctors();
         sessions = new Sessions(config.getInt("session.ttlMinutes", 720));
+        EduContent.seedMemory();
         webDir = base.resolve("web");
         // 默认不放开跨域；需要跨域时在 config.properties 的 cors.allowedOrigin 里列白名单
         HttpUtil.setCors(config.get("cors.allowedOrigin", ""));
@@ -124,6 +125,10 @@ public final class Main {
                 api(ex, path, method);
                 return;
             }
+            if (!"GET".equals(method) && !"HEAD".equals(method)) {
+                HttpUtil.json(ex, 405, HttpUtil.error("METHOD_NOT_ALLOWED"));
+                return;
+            }
             page(ex, path);
         } catch (Exception e) {
             System.err.println("[error] " + e);
@@ -136,12 +141,14 @@ public final class Main {
     }
 
     private static void api(HttpExchange ex, String path, String method) throws IOException {
-        if (!"POST".equals(method) && !"GET".equals(method)) {
+        boolean eduWrite = path.startsWith("/api/edu/")
+                && ("PUT".equals(method) || "DELETE".equals(method));
+        if (!"POST".equals(method) && !"GET".equals(method) && !eduWrite) {
             HttpUtil.json(ex, 405, HttpUtil.error("METHOD_NOT_ALLOWED"));
             return;
         }
         Map<String, Object> req = new LinkedHashMap<>();
-        if ("POST".equals(method)) {
+        if ("POST".equals(method) || "PUT".equals(method)) {
             try {
                 String body = HttpUtil.body(ex);
                 if (!body.isBlank()) req = Json.asObject(Json.parse(body));
@@ -151,6 +158,10 @@ public final class Main {
             }
         }
 
+        if (path.startsWith("/api/edu/")) {
+            EduContent.handle(ex, path, method, req);
+            return;
+        }
         if (path.equals("/api/doctors")) {
             doctors(ex);
             return;
@@ -167,6 +178,7 @@ public final class Main {
         // 不再需要另起一个桌面主机进程。
         if (path.startsWith("/api/patients/") || path.startsWith("/api/sessions")
                 || path.startsWith("/api/records:batch") || path.startsWith("/api/alerts")
+                || path.startsWith("/api/motion/") || path.startsWith("/api/device/")
                 || path.startsWith("/api/ai/")) {
             LanApi.handle(ex, path, method, req);
             return;
@@ -585,7 +597,7 @@ public final class Main {
             HttpUtil.file(ex, webDir, page);
             return;
         }
-        if (path.startsWith("/assets/")) {
+        if (path.startsWith("/assets/") || path.startsWith("/media/")) {
             HttpUtil.file(ex, webDir, path.substring(1));
             return;
         }

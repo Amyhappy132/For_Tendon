@@ -19,6 +19,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -48,6 +49,8 @@ import com.example.tendonai.data.ConsultMessage;
 import com.example.tendonai.data.ConsultSession;
 import com.example.tendonai.data.ConsultStore;
 import com.example.tendonai.data.DailyRecord;
+import com.example.tendonai.data.EduContent;
+import com.example.tendonai.data.EduContentRepository;
 import com.example.tendonai.data.LanClient;
 import com.example.tendonai.data.Metrics;
 import com.example.tendonai.data.MetricsStore;
@@ -124,6 +127,9 @@ public class EduConsultFragment extends Fragment {
     private LinearLayout articleList;
     private TextView tvEduEmpty;
     private EditText etEduSearch;
+    /** 科普内容列表：首次来自本地缓存/内置兜底，随后由后端 /api/edu/content 刷新。 */
+    private final java.util.List<EduContent> eduItems = new ArrayList<>();
+    private String eduQuery = "";
     private View aiQuickBar;
     private View consultDoctorBar;
     private TextView tabConsultAi;
@@ -562,39 +568,24 @@ public class EduConsultFragment extends Fragment {
     // ============================================================
 
     /**
-     * 一次性给科普页的所有可点击区域绑定事件。
+     * 一次性给科普页绑定事件并加载内容。
      *
-     * 这里采用「遍历静态子 View + android:tag 携带标题」的方式，而不是 RecyclerView：
-     * 科普内容是固定的 4 个视频卡片 + 4 篇文章行，数量少、布局各异（横滑卡片 / 左文右图列表），
-     * 静态 XML 更直观。每个卡片/行在 fragment_edu_consult.xml 中写了
-     * android:tag="@string/edu_video_x_title" 或 "@string/edu_article_x_title"，
-     * 点击时直接读 v.getTag() 就知道点的是哪一条，无需为每条各写一个 id 和监听器。
-     *
-     * 绑定的入口共四类：
-     *   1. 视频卡片 → 全屏 VideoDetailActivity（原为轻量弹窗）
-     *   2. 文章行   → 全屏 ArticleDetailActivity
-     *   3. "更多 ›" → 弹窗列出全部标题，再跳对应详情页
-     *   4. 搜索框   → 文本变化即实时调用 filterEdu()
+     * 内容来源优先级：本地缓存 / strings.xml 内置兜底（立即显示） → 后端 MySQL edu_content（异步刷新）。
+     * 列表由 renderEdu() 按数据动态生成（item_edu_video / item_edu_article），
+     * 管理端新增、修改或下架内容后，App 下次刷新即可生效，无需发版。
      */
     private void setupEduInteractions() {
-        // 1) 横滑视频卡片：LinearLayout 默认不可点，setOnClickListener 会自动置 clickable=true
-        for (int i = 0; i < videoRow.getChildCount(); i++) {
-            final View card = videoRow.getChildAt(i);
-            card.setOnClickListener(v -> openVideo(String.valueOf(card.getTag())));
-        }
+        renderEdu(EduContentRepository.cached(requireContext()));
+        EduContentRepository.refreshAsync(requireContext(), (items, fromCloud) -> {
+            if (!isAdded()) return;
+            renderEdu(items);
+        });
 
-        // 2) 文章列表行：XML 中行与行之间夹着 1dp 分隔线（没有 String tag），需跳过
-        for (int i = 0; i < articleList.getChildCount(); i++) {
-            final View row = articleList.getChildAt(i);
-            if (!(row.getTag() instanceof String)) continue; // 跳过分隔线
-            row.setOnClickListener(v -> openArticle(String.valueOf(row.getTag())));
-        }
-
-        // 3) 区块右侧「更多 ›」：videos=true 走视频列表，false 走文章列表
+        // 区块右侧「更多 ›」：videos=true 走视频列表，false 走文章列表
         requireView().findViewById(R.id.btnMoreVideos).setOnClickListener(v -> showMoreDialog(true));
         requireView().findViewById(R.id.btnMoreArticles).setOnClickListener(v -> showMoreDialog(false));
 
-        // 4) 搜索框：只关心 afterTextChanged，实时过滤；trim() 去掉首尾空格
+        // 搜索框：只关心 afterTextChanged，实时过滤；trim() 去掉首尾空格
         etEduSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -605,125 +596,119 @@ public class EduConsultFragment extends Fragment {
     }
 
     /**
-     * 按标题关键词实时过滤视频卡片与文章行，并维护空状态提示。
-     *
-     * 规则：
-     *   - 关键词为空（key.isEmpty()）时全部显示，等价于"重置筛选"；
-     *   - 匹配使用 toLowerCase(Locale.CHINA) 做不区分大小写的 contains，
-     *     既兼容英文/数字（如 03:25），也避免默认 Locale 在部分语言下大小写异常；
-     *   - 视频卡片按自身 tag（标题）独立显隐；
-     *   - 文章列表是"行 + 1dp 分隔线"交替排列，分隔线没有 String tag，
-     *     用 prevHit 记录上一行是否命中：只有上一行显示时才显示分隔线，
-     *     这样不会出现"筛掉一行后留下一条孤立横线"；
-     *   - shown 统计最终可见条目数，为 0 时显示 tvEduEmpty，否则隐藏。
+     * 按当前 eduQuery 把 EduContent 列表渲染成横滑视频卡片 + 左文右图文章行。
+     * 云端条目数量不固定，因此清空旧的静态 XML 子节点后按数据 inflate；
+     * 无封面 URL 时 ImageView 保持 GONE，由布局中的渐变背景占位。
+     */
+    private void renderEdu(List<EduContent> items) {
+        if (!isAdded() || items == null) return;
+        eduItems.clear();
+        eduItems.addAll(items);
+        videoRow.removeAllViews();
+        articleList.removeAllViews();
+        LayoutInflater inf = LayoutInflater.from(requireContext());
+        float density = getResources().getDisplayMetrics().density;
+        int shown = 0;
+
+        for (EduContent item : eduItems) {
+            if (!item.matches(eduQuery)) continue;
+            if (item.isVideo()) {
+                View card = inf.inflate(R.layout.item_edu_video, videoRow, false);
+                ((TextView) card.findViewById(R.id.tvEduVideoTitle)).setText(item.title);
+                ((TextView) card.findViewById(R.id.tvEduVideoMeta)).setText(
+                        item.durationLabel.isEmpty() ? item.metaLine() : item.durationLabel);
+                EduContentRepository.loadImageAsync(requireContext(), item.coverUrl,
+                        (ImageView) card.findViewById(R.id.ivEduVideoCover));
+                card.setTag(item.id);
+                card.setOnClickListener(v -> openVideo(item));
+                videoRow.addView(card);
+            } else {
+                if (articleList.getChildCount() > 0) {
+                    View line = new View(requireContext());
+                    int h = Math.max(1, (int) (density + 0.5f));
+                    int m = (int) (14 * density + 0.5f);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, h);
+                    lp.setMargins(m, 0, m, 0);
+                    line.setLayoutParams(lp);
+                    line.setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.divider));
+                    articleList.addView(line);
+                }
+                View row = inf.inflate(R.layout.item_edu_article, articleList, false);
+                ((TextView) row.findViewById(R.id.tvEduArticleTitle)).setText(item.title);
+                ((TextView) row.findViewById(R.id.tvEduArticleSummary)).setText(item.summary);
+                ((TextView) row.findViewById(R.id.tvEduArticleMeta)).setText(item.metaLine());
+                EduContentRepository.loadImageAsync(requireContext(), item.coverUrl,
+                        (ImageView) row.findViewById(R.id.ivEduArticleThumb));
+                row.setTag(item.id);
+                row.setOnClickListener(v -> openArticle(item));
+                articleList.addView(row);
+            }
+            shown++;
+        }
+        tvEduEmpty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
+    }
+
+    /**
+     * 按关键词实时过滤云端/本地科普内容并重新渲染。
+     * 匹配范围包括标题、摘要、标签与来源（见 EduContent.matches），
+     * 空关键词表示不过滤；无命中时显示 tvEduEmpty。
      *
      * @param q 搜索框输入（已 trim），空字符串表示不过滤
      */
     private void filterEdu(String q) {
-        String key = q.toLowerCase(Locale.CHINA);
-        int shown = 0;
-
-        // 视频横滑区：每个卡片独立判断
-        for (int i = 0; i < videoRow.getChildCount(); i++) {
-            View card = videoRow.getChildAt(i);
-            boolean hit = key.isEmpty() || String.valueOf(card.getTag())
-                    .toLowerCase(Locale.CHINA).contains(key);
-            card.setVisibility(hit ? View.VISIBLE : View.GONE);
-            if (hit) shown++;
-        }
-
-        // 文章列表区：行与分隔线交替，分隔线跟随上一行显隐
-        boolean prevHit = false;
-        for (int i = 0; i < articleList.getChildCount(); i++) {
-            View child = articleList.getChildAt(i);
-            if (!(child.getTag() instanceof String)) {
-                child.setVisibility(prevHit ? View.VISIBLE : View.GONE);
-                continue;
-            }
-            boolean hit = key.isEmpty() || String.valueOf(child.getTag())
-                    .toLowerCase(Locale.CHINA).contains(key);
-            child.setVisibility(hit ? View.VISIBLE : View.GONE);
-            prevHit = hit;
-            if (hit) shown++;
-        }
-
-        // 视频与文章均无命中时，给出"没有找到相关内容"提示
-        tvEduEmpty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
+        eduQuery = q;
+        renderEdu(eduItems);
     }
 
+    /** 「更多 ›」：从当前云端/本地内容列表中列出全部对应类型条目标题。 */
     private void showMoreDialog(boolean videos) {
-        int[] titles = videos
-                ? new int[]{R.string.edu_video_1_title, R.string.edu_video_2_title,
-                            R.string.edu_video_3_title, R.string.edu_video_4_title}
-                : new int[]{R.string.edu_article_1_title, R.string.edu_article_2_title,
-                            R.string.edu_article_3_title, R.string.edu_article_4_title};
-        String[] items = new String[titles.length];
-        for (int i = 0; i < titles.length; i++) items[i] = getString(titles[i]);
+        List<EduContent> list = new ArrayList<>();
+        for (EduContent item : eduItems) {
+            if (item.isVideo() == videos) list.add(item);
+        }
+        if (list.isEmpty()) {
+            Toast.makeText(requireContext(), R.string.edu_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] items = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) items[i] = list.get(i).title;
         new AlertDialog.Builder(requireContext())
                 .setTitle(videos ? R.string.edu_section_videos : R.string.edu_section_articles)
                 .setItems(items, (d, which) -> {
-                    if (videos) {
-                        openVideo(items[which]);
-                    } else {
-                        openArticle(items[which]);
-                    }
+                    if (videos) openVideo(list.get(which));
+                    else openArticle(list.get(which));
                 })
                 .setNegativeButton(R.string.consult_cancel, null)
                 .show();
     }
 
-    /** 打开视频全屏详情页，带上标题、时长与简介；后续可直接追加 EXTRA_VIDEO_URL / EXTRA_POSTER_RES。 */
-    private void openVideo(String title) {
+    /** 打开视频全屏详情页：标题/时长/简介/来源/封面/视频地址全部来自内容表。 */
+    private void openVideo(EduContent item) {
         Intent i = new Intent(requireContext(), VideoDetailActivity.class);
-        i.putExtra(VideoDetailActivity.EXTRA_TITLE, title);
-        i.putExtra(VideoDetailActivity.EXTRA_META, videoMeta(title));
-        i.putExtra(VideoDetailActivity.EXTRA_DESC, videoDesc(title));
+        i.putExtra(VideoDetailActivity.EXTRA_TITLE, item.title);
+        i.putExtra(VideoDetailActivity.EXTRA_META,
+                item.durationLabel.isEmpty() ? item.metaLine() : item.durationLabel + " · " + item.metaLine());
+        i.putExtra(VideoDetailActivity.EXTRA_DESC, item.summary.isEmpty() ? item.body : item.summary);
+        i.putExtra(VideoDetailActivity.EXTRA_VIDEO_URL,
+                EduContentRepository.resolveUrl(requireContext(), item.mediaUrl));
+        i.putExtra(VideoDetailActivity.EXTRA_POSTER_URL, item.coverUrl);
+        i.putExtra(VideoDetailActivity.EXTRA_SOURCE, item.source);
+        i.putExtra(VideoDetailActivity.EXTRA_DISCLAIMER, item.disclaimer);
         startActivity(i);
     }
 
-    private String videoMeta(String title) {
-        if (getString(R.string.edu_video_1_title).equals(title)) return getString(R.string.edu_video_1_dur);
-        if (getString(R.string.edu_video_2_title).equals(title)) return getString(R.string.edu_video_2_dur);
-        if (getString(R.string.edu_video_3_title).equals(title)) return getString(R.string.edu_video_3_dur);
-        return getString(R.string.edu_video_4_dur);
-    }
-
-    private String videoDesc(String title) {
-        if (getString(R.string.edu_video_1_title).equals(title)) return getString(R.string.edu_video_1_desc);
-        if (getString(R.string.edu_video_2_title).equals(title)) return getString(R.string.edu_video_2_desc);
-        if (getString(R.string.edu_video_3_title).equals(title)) return getString(R.string.edu_video_3_desc);
-        return getString(R.string.edu_video_4_desc);
-    }
-
-    /** 打开文章全屏详情页，带上标题、日期/阅读量、摘要与正文。 */
-    private void openArticle(String title) {
+    /** 打开文章全屏详情页：标题/元信息/摘要/正文/封面全部来自内容表。 */
+    private void openArticle(EduContent item) {
         Intent i = new Intent(requireContext(), ArticleDetailActivity.class);
-        i.putExtra(ArticleDetailActivity.EXTRA_TITLE, title);
-        i.putExtra(ArticleDetailActivity.EXTRA_META, articleMeta(title));
-        i.putExtra(ArticleDetailActivity.EXTRA_SUMMARY, articleSummary(title));
-        i.putExtra(ArticleDetailActivity.EXTRA_BODY, articleDetail(title));
+        i.putExtra(ArticleDetailActivity.EXTRA_TITLE, item.title);
+        i.putExtra(ArticleDetailActivity.EXTRA_META, item.metaLine());
+        i.putExtra(ArticleDetailActivity.EXTRA_SUMMARY, item.summary);
+        i.putExtra(ArticleDetailActivity.EXTRA_BODY,
+                item.body.isEmpty() ? item.summary : item.body);
+        i.putExtra(ArticleDetailActivity.EXTRA_COVER_URL, item.coverUrl);
+        i.putExtra(ArticleDetailActivity.EXTRA_DISCLAIMER, item.disclaimer);
         startActivity(i);
-    }
-
-    private String articleSummary(String title) {
-        if (getString(R.string.edu_article_1_title).equals(title)) return getString(R.string.edu_article_1_summary);
-        if (getString(R.string.edu_article_2_title).equals(title)) return getString(R.string.edu_article_2_summary);
-        if (getString(R.string.edu_article_3_title).equals(title)) return getString(R.string.edu_article_3_summary);
-        return getString(R.string.edu_article_4_summary);
-    }
-
-    private String articleMeta(String title) {
-        if (getString(R.string.edu_article_1_title).equals(title)) return getString(R.string.edu_article_1_meta);
-        if (getString(R.string.edu_article_2_title).equals(title)) return getString(R.string.edu_article_2_meta);
-        if (getString(R.string.edu_article_3_title).equals(title)) return getString(R.string.edu_article_3_meta);
-        return getString(R.string.edu_article_4_meta);
-    }
-
-    private String articleDetail(String title) {
-        if (getString(R.string.edu_article_1_title).equals(title)) return getString(R.string.edu_article_1_desc);
-        if (getString(R.string.edu_article_2_title).equals(title)) return getString(R.string.edu_article_2_desc);
-        if (getString(R.string.edu_article_3_title).equals(title)) return getString(R.string.edu_article_3_desc);
-        return getString(R.string.edu_article_4_desc);
     }
 
     // ============================================================

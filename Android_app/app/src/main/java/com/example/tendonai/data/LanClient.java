@@ -153,6 +153,16 @@ public final class LanClient {
         return request(c, "POST", "/api/alerts", b);
     }
 
+    /** 上报动作衍生特征（MotionFeatures 汇总，每 10 秒一次）。 */
+    public static Resp pushMotionFeature(Context c, JSONObject feature) throws IOException {
+        return request(c, "POST", "/api/motion/feature", feature);
+    }
+
+    /** 上报固件 ABCF 事件（振动/热敷/校准/NTC/I2C/理疗会话）。 */
+    public static Resp pushDeviceEvent(Context c, JSONObject event) throws IOException {
+        return request(c, "POST", "/api/device/event", event);
+    }
+
     // ---------------------------------------------------------------- AI 代理
 
     /** 查询主机端是否已由管理员配置 DeepSeek Key（只返回布尔，不含任何 Key 内容）。 */

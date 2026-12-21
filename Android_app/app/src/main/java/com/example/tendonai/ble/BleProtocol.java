@@ -142,6 +142,11 @@ public final class BleProtocol {
     private static final int OFFSET_CRC_V2 = 63;
     private static final int OFFSET_CRC_V1 = 55;
 
+    /** 0xBE 开启后的原始 IMU 扩展帧长（前 64 字节与基础帧完全相同）。 */
+    public static final int FRAME_LEN_EXT = 112;
+    private static final int OFFSET_RAW_IMU = 64;
+    private static final int OFFSET_CRC_EXT = 111;
+
     public static final int  CMD_LEN    = 12;
     public static final byte CMD_HEADER = (byte) 0xBB;
 
@@ -166,14 +171,27 @@ public final class BleProtocol {
         public final long   receivedAtMs;
         /** 该帧是否带 roll/pitch（v2）。 */
         public final boolean hasPosture;
+        /** 原始三轴加速度/陀螺（m/s²、rad/s）；仅 0xBE 开启扩展帧后非 null。 */
+        public final float[] rawAcc0;
+        public final float[] rawGyro0;
+        public final float[] rawAcc1;
+        public final float[] rawGyro1;
 
         public ImuFrame(float[] q0, float[] q1, float[] qJoint,
                         float jointDeg, int frameCounter) {
-            this(q0, q1, qJoint, jointDeg, 0f, 0f, frameCounter, false);
+            this(q0, q1, qJoint, jointDeg, 0f, 0f, frameCounter, false,
+                    null, null, null, null);
         }
 
         public ImuFrame(float[] q0, float[] q1, float[] qJoint, float jointDeg,
                         float roll, float pitch, int frameCounter, boolean hasPosture) {
+            this(q0, q1, qJoint, jointDeg, roll, pitch, frameCounter, hasPosture,
+                    null, null, null, null);
+        }
+
+        public ImuFrame(float[] q0, float[] q1, float[] qJoint, float jointDeg,
+                        float roll, float pitch, int frameCounter, boolean hasPosture,
+                        float[] rawAcc0, float[] rawGyro0, float[] rawAcc1, float[] rawGyro1) {
             this.q0 = q0;
             this.q1 = q1;
             this.qJoint = qJoint;
@@ -182,6 +200,10 @@ public final class BleProtocol {
             this.pitch = pitch;
             this.frameCounter = frameCounter;
             this.hasPosture = hasPosture;
+            this.rawAcc0 = rawAcc0;
+            this.rawGyro0 = rawGyro0;
+            this.rawAcc1 = rawAcc1;
+            this.rawGyro1 = rawGyro1;
             this.receivedAtMs = System.currentTimeMillis();
         }
 
@@ -215,15 +237,23 @@ public final class BleProtocol {
         final int crc = crcOf(data);
 
         if (len >= FRAME_LEN && (data[OFFSET_CRC_V2] & 0xFF) == crc) {
-            return decode(data, true);
+            boolean ext = len >= FRAME_LEN_EXT;
+            if (ext) {
+                int crcExt = 0;
+                for (int i = OFFSET_RAW_IMU; i < OFFSET_CRC_EXT; i++) {
+                    crcExt = (crcExt + (data[i] & 0xFF)) & 0xFF;
+                }
+                if ((data[OFFSET_CRC_EXT] & 0xFF) != crcExt) return null;
+            }
+            return decode(data, true, ext);
         }
         if ((data[OFFSET_CRC_V1] & 0xFF) == crc) {
-            return decode(data, false);
+            return decode(data, false, false);
         }
         return null;
     }
 
-    private static ImuFrame decode(byte[] data, boolean v2) {
+    private static ImuFrame decode(byte[] data, boolean v2, boolean ext) {
         // 1 + 16(q0) + 16(q1) + 16(qJoint) + 4(jointDeg) + 2(counter) = 55
         ByteBuffer bb = ByteBuffer.wrap(data, 1, CRC_TO).order(ByteOrder.LITTLE_ENDIAN);
         float[] q0     = readQuat(bb);
@@ -248,7 +278,22 @@ public final class BleProtocol {
         if (!Float.isFinite(jointDeg) || Math.abs(jointDeg) > 360f) return null;
         if (!isFiniteQuat(q0) || !isFiniteQuat(q1) || !isFiniteQuat(qJoint)) return null;
 
-        return new ImuFrame(q0, q1, qJoint, jointDeg, roll, pitch, counter, v2);
+        float[] acc0 = null, gyro0 = null, acc1 = null, gyro1 = null;
+        if (ext) {
+            acc0  = readVec3(data, OFFSET_RAW_IMU);
+            gyro0 = readVec3(data, OFFSET_RAW_IMU + 12);
+            acc1  = readVec3(data, OFFSET_RAW_IMU + 24);
+            gyro1 = readVec3(data, OFFSET_RAW_IMU + 36);
+            if (acc0 == null || gyro0 == null || acc1 == null || gyro1 == null) return null;
+        }
+        return new ImuFrame(q0, q1, qJoint, jointDeg, roll, pitch, counter, v2,
+                acc0, gyro0, acc1, gyro1);
+    }
+
+    private static float[] readVec3(byte[] data, int off) {
+        float[] v = {readFloatLE(data, off), readFloatLE(data, off + 4), readFloatLE(data, off + 8)};
+        for (float f : v) if (!Float.isFinite(f) || Math.abs(f) > 100f) return null;
+        return v;
     }
 
     private static float readFloatLE(byte[] data, int off) {
@@ -640,6 +685,16 @@ public final class BleProtocol {
     public static final int AL_FLAG_NOTIFIED = 0x04;
     public static final int AL_FLAG_SESSION  = 0x08;
 
+    /** ABCF [12] 设备事件码（发完即清，App 每 1Hz 读到非 0 即视为一次事件）。 */
+    public static final int EVENT_NONE             = 0;
+    public static final int EVENT_POSTURE_VIBRATE  = 1;
+    public static final int EVENT_HEATER_CHANGED   = 2;
+    public static final int EVENT_CALIBRATED       = 3;
+    public static final int EVENT_NTC_MISSING      = 4;
+    public static final int EVENT_I2C_FAILURES     = 5;
+    public static final int EVENT_THERAPY_SESSION  = 6;
+    public static final int EVENT_MANUAL_VIBRATE   = 7;
+
     /** 装置上报的姿势提醒状态。数值全部来自装置，App 不自己算。 */
     public static final class AlertStatus {
         public final boolean enabled;
@@ -659,9 +714,19 @@ public final class BleProtocol {
         /** 当前关节角（°，带符号）。 */
         public final float jointDeg;
         public final long receivedAtMs;
+        /** ABCF [12..14]：最近一次设备事件码、电量百分比（255=未知）、I2C 连续失败计数。 */
+        public final int eventCode;
+        public final int batteryPct;
+        public final int i2cFailures;
 
         AlertStatus(int flags, int thresholdDeg, int holdSec, int count,
                     int holdMs, int pulseMs, float jointDeg) {
+            this(flags, thresholdDeg, holdSec, count, holdMs, pulseMs, jointDeg, 0, 255, 0);
+        }
+
+        AlertStatus(int flags, int thresholdDeg, int holdSec, int count,
+                    int holdMs, int pulseMs, float jointDeg,
+                    int eventCode, int batteryPct, int i2cFailures) {
             this.enabled       = (flags & AL_FLAG_ON) != 0;
             this.highRisk      = (flags & AL_FLAG_HIGH) != 0;
             this.notified      = (flags & AL_FLAG_NOTIFIED) != 0;
@@ -672,6 +737,9 @@ public final class BleProtocol {
             this.holdMs        = holdMs;
             this.pulseMs       = pulseMs;
             this.jointDeg      = jointDeg;
+            this.eventCode     = eventCode;
+            this.batteryPct    = batteryPct;
+            this.i2cFailures   = i2cFailures;
             this.receivedAtMs  = System.currentTimeMillis();
         }
 
@@ -705,11 +773,29 @@ public final class BleProtocol {
         int hold  = (d[4] & 0xFF) | ((d[5] & 0xFF) << 8);
         int pulse = (d[6] & 0xFF) | ((d[7] & 0xFF) << 8);
         float deg = readFloatLE(d, 8);
+        int eventCode  = d[12] & 0xFF;
+        int batteryPct = d[13] & 0xFF;
+        int i2cFailures = d[14] & 0xFF;
 
         if (!Float.isFinite(deg) || Math.abs(deg) > 180f) return null;
         if (th > 90 || holdS > 120 || pulse > 5000) return null;
 
-        return new AlertStatus(flags, th, holdS, count, hold, pulse, deg);
+        return new AlertStatus(flags, th, holdS, count, hold, pulse, deg,
+                eventCode, batteryPct, i2cFailures);
+    }
+
+    public static final int DIAG_LEN = 16;
+    public static final byte DIAG_HEADER = (byte) 0xBE;
+
+    /** 0xBE 诊断设置帧：控制固件是否发送 112 字节原始 IMU 扩展帧。 */
+    public static byte[] diagnosticsFrame(boolean enableRawImu) {
+        byte[] f = new byte[DIAG_LEN];
+        f[0] = DIAG_HEADER;
+        f[1] = (byte) (enableRawImu ? 0x01 : 0x02);
+        int crc = 0;
+        for (int i = 0; i < 15; i++) crc = (crc + (f[i] & 0xFF)) & 0xFF;
+        f[15] = (byte) crc;
+        return f;
     }
 
     public static boolean isAlertCharacteristic(UUID uuid) {

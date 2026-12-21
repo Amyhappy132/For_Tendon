@@ -3,7 +3,7 @@
  */
 'use strict';
 
-const CHART_COLORS = ['#2f8468', '#7cb79f', '#b6802a', '#8b9a92', '#17563f'];
+const CHART_COLORS = ['#2563eb', '#0891b2', '#f59e0b', '#10b981', '#7c3aed'];
 
 async function api(path, options = {}) {
   const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, options));

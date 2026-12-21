@@ -51,6 +51,8 @@ public final class DB {
         files.add(sqlDir.resolve("backend_auth.sql"));
         files.add(sqlDir.resolve("consult.sql"));
         files.add(sqlDir.resolve("lan_sync.sql"));
+        files.add(sqlDir.resolve("edu_content.sql"));
+        files.add(sqlDir.resolve("motion_feature.sql"));
         for (Path f : files) {
             if (!Files.isRegularFile(f)) {
                 System.err.println("[warn] 缺少脚本: " + f);

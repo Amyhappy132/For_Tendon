@@ -1144,6 +1144,13 @@ public final class BleManager {
         return true;
     }
 
+    /** 下发 0xBE 诊断设置：开启/关闭 112 字节原始 IMU 扩展帧（需 MTU >= 112）。 */
+    public boolean setRawImuEnabled(boolean enable) {
+        if (insChar == null) return false;
+        writeTo(insChar, BleProtocol.diagnosticsFrame(enable));
+        return true;
+    }
+
     /** 设备是否暴露了加热状态特征（老固件为 false）。 */
     public boolean hasHeaterChannel() {
         return heaterChar != null;

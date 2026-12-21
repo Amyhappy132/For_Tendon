@@ -85,12 +85,23 @@ public final class Metrics {
     public final float avgPitch;
     public final boolean hasPosture;
 
+    /** 动作衍生特征（来自 MotionFeatures，null 表示未提供）。 */
+    public final float peakAngVel;      // 峰值角速度 °/s
+    public final float peakAngAcc;      // 峰值角加速度 °/s²
+    public final float avgYaw;          // 平均 yaw（由 q0 补算，近似）
+    public final float tremorEnergy;    // 高频微颤 RMS
+    public final int cycles;            // 屈伸往复周期数
+    public final long deviationComboMs; // 屈曲+侧偏复合暴露时长
+    public final long maxStaticMs;      // 最长不良姿态持续
+    public final long restMs;           // 低负荷间歇时长
+    public final int dataQuality;       // 0~100 数据质量分
+
     private Metrics(boolean hasData, int frames, float currentDeg, float avgDeg,
                     float maxDeg, float minDeg, float rom,
                     long activeMillis, long flexMillis, long highMillis, long reasonableMillis,
                     int fps, float loadScore, int[] hist,
                     float currentRoll, float currentPitch, float avgRoll, float avgPitch,
-                    boolean hasPosture) {
+                    boolean hasPosture, MotionFeatures.Snapshot feat) {
         this.hasData = hasData;
         this.frames = frames;
         this.currentDeg = currentDeg;
@@ -110,13 +121,22 @@ public final class Metrics {
         this.avgRoll = avgRoll;
         this.avgPitch = avgPitch;
         this.hasPosture = hasPosture;
+        this.peakAngVel = feat == null ? 0f : feat.peakAngVel;
+        this.peakAngAcc = feat == null ? 0f : feat.peakAngAcc;
+        this.avgYaw = feat == null ? 0f : feat.avgYaw;
+        this.tremorEnergy = feat == null ? 0f : feat.tremorEnergy;
+        this.cycles = feat == null ? 0 : feat.cycles;
+        this.deviationComboMs = feat == null ? 0L : feat.deviationComboMs;
+        this.maxStaticMs = feat == null ? 0L : feat.maxStaticMs;
+        this.restMs = feat == null ? 0L : feat.restMs;
+        this.dataQuality = feat == null ? 100 : feat.dataQuality;
     }
 
     /** 空态：还没有收到任何有效帧。 */
     public static Metrics empty() {
         return new Metrics(false, 0, 0f, 0f, 0f, 0f, 0f,
                 0L, 0L, 0L, 0L, 0, 0f, new int[5],
-                0f, 0f, 0f, 0f, false);
+                0f, 0f, 0f, 0f, false, null);
     }
 
     public static Metrics create(int frames, float currentDeg, float avgDeg,
@@ -135,11 +155,34 @@ public final class Metrics {
             float amplitude = Math.min(1f, avgDeg / 60f);
             score = Math.min(100f, 100f * (0.65f * exposure + 0.35f * amplitude));
         }
+        return createWithFeatures(frames, currentDeg, avgDeg, maxDeg, minDeg,
+                activeMillis, flexMillis, highMillis, reasonableMillis,
+                fps, hist, currentRoll, currentPitch, avgRoll, avgPitch, hasPosture, null);
+    }
+
+    /** 带动作衍生特征的构造（MetricsStore 每帧维护 MotionFeatures 并在此注入）。 */
+    public static Metrics createWithFeatures(int frames, float currentDeg, float avgDeg,
+                                             float maxDeg, float minDeg,
+                                             long activeMillis, long flexMillis, long highMillis,
+                                             long reasonableMillis,
+                                             int fps, int[] hist,
+                                             float currentRoll, float currentPitch,
+                                             float avgRoll, float avgPitch, boolean hasPosture,
+                                             MotionFeatures.Snapshot feat) {
+        boolean has = frames > 0 && activeMillis > 0;
+        float rom = has ? Math.max(0f, maxDeg - minDeg) : 0f;
+
+        float score = 0f;
+        if (has) {
+            float exposure = Math.min(1f, (float) flexMillis / (float) activeMillis);
+            float amplitude = Math.min(1f, avgDeg / 60f);
+            score = Math.min(100f, 100f * (0.65f * exposure + 0.35f * amplitude));
+        }
         return new Metrics(has, frames, currentDeg, avgDeg,
                 has ? maxDeg : 0f, has ? minDeg : 0f, rom,
                 activeMillis, flexMillis, highMillis, reasonableMillis,
                 fps, score, hist,
-                currentRoll, currentPitch, avgRoll, avgPitch, hasPosture);
+                currentRoll, currentPitch, avgRoll, avgPitch, hasPosture, feat);
     }
 
     // ============================================================

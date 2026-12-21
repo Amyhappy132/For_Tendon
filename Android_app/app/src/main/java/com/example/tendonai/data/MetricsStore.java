@@ -107,6 +107,7 @@ public final class MetricsStore implements BleManager.Listener {
     private boolean seenPosture;    // 是否收到过带 roll/pitch 的 v2 帧
     private int postureFrames;      // 带姿态角度的帧数（算均值用）
     private final int[] hist = new int[5];
+    private final MotionFeatures features = new MotionFeatures();
     private long lastFrameAt;
 
     // ---- 每小时累加器 ----
@@ -230,6 +231,9 @@ public final class MetricsStore implements BleManager.Listener {
     public void onAlertStatus(BleProtocol.AlertStatus status) {
         alert = status;
         PostureAlertPrefs.verify(app, status);
+        if (status != null && status.eventCode != BleProtocol.EVENT_NONE) {
+            DeviceReporter.get(app).reportDeviceEvent(status);
+        }
         main.post(() -> {
             if (observers.isEmpty()) return;
             for (Observer o : observers) o.onAlert(status);
@@ -298,6 +302,9 @@ public final class MetricsStore implements BleManager.Listener {
             hourActive[h] += dt;
             if (flex) hourFlex[h] += dt;
         }
+
+        // 从同一帧补算动作衍生特征（角速度/周期/yaw/微颤/复合暴露/数据质量）
+        features.onFrame(frame, dt);
 
         dirty = true;
         if (frames % PERSIST_EVERY_FRAMES == 0) persist();
@@ -405,9 +412,10 @@ public final class MetricsStore implements BleManager.Listener {
         int fps = BleManager.get(app).getCurrentFps();
         float avgRoll = postureFrames > 0 ? (float) (sumRoll / postureFrames) : 0f;
         float avgPitch = postureFrames > 0 ? (float) (sumPitch / postureFrames) : 0f;
-        return Metrics.create(frames, currentDeg, avg, maxDeg, minDeg,
+        return Metrics.createWithFeatures(frames, currentDeg, avg, maxDeg, minDeg,
                 activeMs, flexMs, highMs, reasonableMs, fps, hist.clone(),
-                currentRoll, currentPitch, avgRoll, avgPitch, seenPosture);
+                currentRoll, currentPitch, avgRoll, avgPitch, seenPosture,
+                features.snapshot());
     }
 
     private float hourScore(int h) {
@@ -474,6 +482,7 @@ public final class MetricsStore implements BleManager.Listener {
         Arrays.fill(hourFrames, 0);
         Arrays.fill(hourFlex, 0L);
         Arrays.fill(hourActive, 0L);
+        features.reset();
         lastFrameAt = 0L;
         dirty = false;
     }

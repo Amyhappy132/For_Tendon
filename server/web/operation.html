@@ -3,51 +3,104 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>数据运营中心 · TendonAI</title>
-  <link rel="stylesheet" href="/assets/app.css">
+  <title>腱鞘炎智能护腕 · 管理平台</title>
+  <link rel="stylesheet" href="/assets/console.css">
 </head>
-<body>
-<div class="wrap">
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark">腱</div>
+<body class="admin">
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand" onclick="toggleSidebar()" title="折叠/展开侧边栏">
+      <div class="brand-icon">腱</div>
       <div class="brand-text">
-        <strong>TendonAI 医护平台</strong>
-        <span>Operation Center</span>
+        <div class="brand-name">Wrist Guard</div>
+        <div class="brand-sub">ADMIN CONSOLE</div>
       </div>
     </div>
-    <nav class="nav">
-      <a href="/operation" class="active">运营中心</a>
-      <a href="/doctor">医生端</a>
-    </nav>
-    <div class="actions">
+    <div class="sidebar-nav">
+      <div class="nav-label">数据中心</div>
+      <a href="#root" class="nav-item active"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span class="nav-text">运营概览</span></a>
+      <a href="#devices" class="nav-item"><svg viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="16" rx="3"/><path d="M10 8h4"/></svg><span class="nav-text">患者与设备</span></a>
+      <div class="nav-label">内容管理</div>
+      <a href="#eduPanel" class="nav-item"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span class="nav-text">科普视频与文章</span></a>
+      <div class="nav-label">系统</div>
+      <a href="/doctor" class="nav-item"><svg viewBox="0 0 24 24"><path d="M6 3v5a4 4 0 0 0 8 0V3"/><path d="M10 12v3a5 5 0 0 0 10 0v-2"/><circle cx="20" cy="11" r="2"/></svg><span class="nav-text">医生工作台</span></a>
+    </div>
+    <div class="sidebar-foot">
       <div class="user-chip">
         <div class="avatar" id="chipAvatar">管</div>
-        <div class="who"><b id="chipName">加载中</b><span>ADMIN</span></div>
+        <div class="who foot-text"><b id="chipName">加载中</b><span>ADMIN</span></div>
       </div>
-      <button class="ghost-btn" onclick="logout()">退出登录</button>
+      <button class="ghost-btn foot-text" onclick="logout()">退出登录</button>
     </div>
-  </header>
+  </aside>
+  <main class="content">
+    <div class="wrap">
+      <div class="page-head">
+        <div>
+          <div class="kicker">Tenosynovitis Smart Wristband · Operation Center</div>
+          <h1>腱鞘炎智能护腕 · 数据运营中心</h1>
+        </div>
+        <div class="head-meta">
+          <span class="live-dot"></span>实时数据 <span id="updated">—</span>
+        </div>
+      </div>
+      <div id="root"><div class="loading">正在加载运营数据…</div></div>
+      <p class="note" id="sourceNote"></p>
 
-  <div class="page-head">
-    <div>
-      <div class="kicker">Tenosynovitis Smart Wristband · Operation Center</div>
-      <h1>腱鞘炎智能护腕 · 数据运营中心</h1>
-    </div>
-    <div class="head-meta">
-      <span class="live-dot"></span>实时数据 <span id="updated">—</span>
-    </div>
-  </div>
+      <section class="card" id="eduPanel" style="margin-top:18px">
+        <div class="card-head">
+          <div><h3>科普内容管理</h3><p>视频与文章存 MySQL edu_content；上传媒体到 server/web/media 后填 /media/文件名</p></div>
+          <button class="primary-btn" onclick="eduNew()">+ 新建内容</button>
+        </div>
+        <div class="edu-toolbar">
+          <select class="edu-select" id="eduKind" onchange="loadEdu()">
+            <option value="">全部类型</option><option value="video">科普视频</option><option value="article">科普文章</option>
+          </select>
+          <input class="edu-input" id="eduQ" placeholder="搜索标题 / 标签…" onkeydown="if(event.key==='Enter')loadEdu()">
+          <button class="btn" onclick="loadEdu()">查询</button>
+          <button class="btn" onclick="location.reload()">刷新看板</button>
+        </div>
+        <form class="edu-form" id="eduForm" hidden onsubmit="event.preventDefault();eduSave()">
+          <div class="edu-form-row">
+            <div><label class="edu-label">类型</label><select class="edu-select" id="fKind" style="width:100%"><option value="video">科普视频</option><option value="article">科普文章</option></select></div>
+            <div><label class="edu-label">状态</label><select class="edu-select" id="fStatus" style="width:100%"><option value="published">已发布</option><option value="draft">草稿</option><option value="offline">已下架</option></select></div>
+            <div><label class="edu-label">排序值（越大越前）</label><input class="edu-input" id="fSortOrder" type="number" value="0" style="width:100%"></div>
+            <div><label class="edu-label">展示时长（如 03:25）</label><input class="edu-input" id="fDurationLabel" style="width:100%"></div>
+          </div>
+          <div><label class="edu-label">标题 *</label><input class="edu-input" id="fTitle" required style="width:100%"></div>
+          <div><label class="edu-label">列表摘要 / 视频简介</label><textarea class="edu-textarea" id="fSummary"></textarea></div>
+          <div><label class="edu-label">文章正文（视频可留空）</label><textarea class="edu-textarea" id="fBody" style="min-height:130px"></textarea></div>
+          <div class="edu-form-row">
+            <div><label class="edu-label">封面 URL（/media/xxx.jpg 或 https://…）</label><input class="edu-input" id="fCoverUrl" style="width:100%"></div>
+            <div><label class="edu-label">视频 URL（/media/xxx.mp4 或 https://…）</label><input class="edu-input" id="fMediaUrl" style="width:100%"></div>
+            <div><label class="edu-label">内容来源</label><input class="edu-input" id="fSource" placeholder="如：自研 / 手外科科普" style="width:100%"></div>
+            <div><label class="edu-label">作者 / 标签（逗号分隔）</label><input class="edu-input" id="fTags" placeholder="康复训练,DEVIATION_COMBO" style="width:100%"></div>
+          </div>
+          <div class="edu-actions">
+            <button class="primary-btn" type="submit">保存</button>
+            <button class="btn" type="button" onclick="document.getElementById('eduForm').hidden=true">取消</button>
+            <span id="eduMsg" style="align-self:center;font-size:12px;color:var(--muted)"></span>
+          </div>
+        </form>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>ID</th><th>类型</th><th>标题 / 来源</th><th>状态</th><th>版本</th><th>浏览</th><th>更新时间</th><th>操作</th></tr></thead>
+            <tbody id="eduRows"><tr><td colspan="8">正在加载…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
 
-  <div id="root"><div class="loading">正在加载运营数据…</div></div>
-  <p class="note" id="sourceNote"></p>
-  <div class="footer">
-    <span>TendonAI 腱鞘炎智能护腕</span>
-    <span>运营中心仅做聚合统计</span>
-    <span>数据每 5 分钟刷新</span>
-  </div>
+      <div class="footer">
+        <span>TendonAI 腱鞘炎智能护腕</span>
+        <span>运营中心仅做聚合统计</span>
+        <span>数据每 5 分钟刷新</span>
+      </div>
+    </div>
+  </main>
 </div>
-
+<script>
+  function toggleSidebar() { document.getElementById('sidebar').classList.toggle('collapsed'); }
+</script>
 <script src="/assets/common.js"></script>
 <script>
   const $ = id => document.getElementById(id);
@@ -66,6 +119,7 @@
     const me = await guard('ADMIN');
     if (!me) return;
 
+    loadEdu();
     $('chipName').textContent = me.name || me.account;
     $('chipAvatar').textContent = initials(me.name || me.account);
 
@@ -177,6 +231,101 @@
     lineChart($('compliance'), d.complianceTrend, { unit: '%', height: 210 });
     lineChart($('qa'), d.qaTrend, { unit: '', height: 210 });
   })();
+
+  // ============================================================
+  // 科普内容管理：MySQL edu_content 的在线增删改查
+  // ============================================================
+  const EDU = { items: [], editId: 0 };
+  const $f = id => document.getElementById(id);
+
+  async function loadEdu() {
+    const kind = encodeURIComponent($f('eduKind').value);
+    const q = encodeURIComponent($f('eduQ').value.trim());
+    const r = await api(`/api/edu/content?all=1&kind=${kind}&q=${q}`);
+    if (r.status !== 200) {
+      $('eduRows').innerHTML = `<tr><td colspan="8">${escapeHtml(r.data.error || '加载失败')}</td></tr>`;
+      return;
+    }
+    EDU.items = r.data.items || [];
+    $('eduRows').innerHTML = EDU.items.length ? EDU.items.map(x => `
+      <tr>
+        <td class="cell-mono">${x.id}</td>
+        <td><span class="edu-tag ${escapeHtml(x.kind)}">${x.kind === 'video' ? '视频' : '文章'}</span></td>
+        <td><b>${escapeHtml(x.title)}</b><div class="cell-sub">${escapeHtml(x.source || '未标注来源')}${x.tags ? ' · ' + escapeHtml(x.tags) : ''}</div></td>
+        <td><span class="edu-tag ${escapeHtml(x.status)}">${escapeHtml(x.status)}</span></td>
+        <td class="cell-mono">v${x.version}</td>
+        <td class="cell-mono">${fmt(x.views)}</td>
+        <td class="cell-muted">${escapeHtml(x.updatedAt || '')}</td>
+        <td><div class="edu-actions">
+          <button class="btn" onclick="eduEdit(${x.id})">编辑</button>
+          ${x.status === 'offline' ? '' : `<button class="btn" onclick="eduOffline(${x.id})">下架</button>`}
+        </div></td>
+      </tr>`).join('') : '<tr><td colspan="8">暂无内容，点「新建内容」添加</td></tr>';
+  }
+
+  function eduNew() {
+    EDU.editId = 0;
+    ['fKind','fStatus','fSortOrder','fDurationLabel','fTitle','fSummary','fBody','fCoverUrl','fMediaUrl','fSource','fTags']
+      .forEach(id => { $f(id).value = id === 'fStatus' ? 'published' : (id === 'fSortOrder' ? '0' : ''); });
+    $f('eduMsg').textContent = '';
+    $f('eduForm').hidden = false;
+    $f('eduForm').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function eduEdit(id) {
+    const x = EDU.items.find(v => v.id === id);
+    if (!x) return;
+    EDU.editId = id;
+    $f('fKind').value = x.kind;
+    $f('fStatus').value = x.status || 'published';
+    $f('fSortOrder').value = x.sortOrder || 0;
+    $f('fDurationLabel').value = x.durationLabel || '';
+    $f('fTitle').value = x.title || '';
+    $f('fSummary').value = x.summary || '';
+    $f('fBody').value = x.body || '';
+    $f('fCoverUrl').value = x.coverUrl || '';
+    $f('fMediaUrl').value = x.mediaUrl || '';
+    $f('fSource').value = x.source || '';
+    $f('fTags').value = x.tags || '';
+    $f('eduMsg').textContent = `编辑 #${id}（当前 v${x.version}）`;
+    $f('eduForm').hidden = false;
+    $f('eduForm').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  async function eduSave() {
+    const body = {
+      kind: $f('fKind').value, status: $f('fStatus').value,
+      sortOrder: Number($f('fSortOrder').value) || 0,
+      durationLabel: $f('fDurationLabel').value.trim(),
+      title: $f('fTitle').value.trim(), summary: $f('fSummary').value.trim(),
+      body: $f('fBody').value.trim(), coverUrl: $f('fCoverUrl').value.trim(),
+      mediaUrl: $f('fMediaUrl').value.trim(), source: $f('fSource').value.trim(),
+      tags: $f('fTags').value.trim(), disclaimer: '科普内容仅供参考，不能替代医生诊断；疼痛持续或加重请及时就医。'
+    };
+    const url = EDU.editId ? `/api/edu/content/${EDU.editId}` : '/api/edu/content';
+    const r = await api(url, {
+      method: EDU.editId ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (r.status !== 200) {
+      $f('eduMsg').textContent = '保存失败：' + (r.data.error || r.status);
+      return;
+    }
+    $f('eduForm').hidden = true;
+    EDU.editId = 0;
+    await loadEdu();
+  }
+
+  async function eduOffline(id) {
+    if (!confirm(`确定下架内容 #${id}？App 端将不再下发这条内容。`)) return;
+    const r = await api(`/api/edu/content/${id}`, { method: 'DELETE' });
+    if (r.status !== 200) alert(r.data.error || '下架失败');
+    else await loadEdu();
+  }
+
+  loadEdu();
+
 </script>
 </body>
 </html>
