@@ -21,8 +21,8 @@ android {
         applicationId "com.example.tendonai"
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "2.0.1"
         buildConfigField "String", "DEEPSEEK_API_KEY", "\"${deepseekKey}\""
     }
 
@@ -49,7 +49,25 @@ android {
         buildConfig true
     }
 }
+def appVersionName = android.defaultConfig.versionName
 
+tasks.register("exportDebugApk", Copy) {
+    dependsOn "assembleDebug"
+    from("$buildDir/outputs/apk/debug") {
+        include "*.apk"
+    }
+    into("$rootDir/dist")
+    rename { "Tendon-v${appVersionName}-debug.apk" }
+}
+
+tasks.register("exportReleaseApk", Copy) {
+    dependsOn "assembleRelease"
+    from("$buildDir/outputs/apk/release") {
+        include "app-release.apk"
+    }
+    into("$rootDir/dist")
+    rename { "Tendon-v${appVersionName}-release.apk" }
+}
 dependencies {
     implementation 'androidx.core:core:1.13.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'
