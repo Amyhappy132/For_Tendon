@@ -35,6 +35,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.tendonai.ArticleDetailActivity;
 import com.example.tendonai.BuildConfig;
+import com.example.tendonai.EduMoreActivity;
 import com.example.tendonai.MainActivity;
 import com.example.tendonai.VideoDetailActivity;
 import com.example.tendonai.R;
@@ -591,8 +592,8 @@ public class EduConsultFragment extends Fragment {
         });
 
         // 区块右侧「更多 ›」：videos=true 走视频列表，false 走文章列表
-        requireView().findViewById(R.id.btnMoreVideos).setOnClickListener(v -> showMoreDialog(true));
-        requireView().findViewById(R.id.btnMoreArticles).setOnClickListener(v -> showMoreDialog(false));
+        requireView().findViewById(R.id.btnMoreVideos).setOnClickListener(v -> openMoreList(true));
+        requireView().findViewById(R.id.btnMoreArticles).setOnClickListener(v -> openMoreList(false));
         eduRecommendCard.setOnClickListener(v -> {
             if (recommendedContent == null) return;
             if (recommendedContent.isVideo()) openVideo(recommendedContent);
@@ -703,26 +704,11 @@ public class EduConsultFragment extends Fragment {
         renderEdu(eduItems);
     }
 
-    /** 「更多 ›」：从当前云端/本地内容列表中列出全部对应类型条目标题。 */
-    private void showMoreDialog(boolean videos) {
-        List<EduContent> list = new ArrayList<>();
-        for (EduContent item : eduItems) {
-            if (item.isVideo() == videos) list.add(item);
-        }
-        if (list.isEmpty()) {
-            Toast.makeText(requireContext(), R.string.edu_empty, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String[] items = new String[list.size()];
-        for (int i = 0; i < list.size(); i++) items[i] = list.get(i).title;
-        new AlertDialog.Builder(requireContext())
-                .setTitle(videos ? R.string.edu_section_videos : R.string.edu_section_articles)
-                .setItems(items, (d, which) -> {
-                    if (videos) openVideo(list.get(which));
-                    else openArticle(list.get(which));
-                })
-                .setNegativeButton(R.string.consult_cancel, null)
-                .show();
+    /** 「更多 ›」：打开抖音式全屏「更多」列表页，垂直排布全部视频或文章。 */
+    private void openMoreList(boolean videos) {
+        Intent i = new Intent(requireContext(), EduMoreActivity.class);
+        i.putExtra(EduMoreActivity.EXTRA_KIND, videos ? "video" : "article");
+        startActivity(i);
     }
 
     /** 打开视频全屏详情页：标题/时长/简介/来源/封面/视频地址全部来自内容表。 */

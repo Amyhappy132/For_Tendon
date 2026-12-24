@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  科普「更多」全屏列表页：参考抖音的「更多」入口，根为 LinearLayout（纵向）。
+  顶部返回栏 + 视频/文章切换标签 + ScrollView 内的垂直 LinearLayout 列表，
+  配色全部引用 @color/*，随系统日/夜模式自动切换。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_app"
+    android:orientation="vertical">
+
+    <!-- ===== 顶部栏：左上角返回 + 标题 ===== -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="@color/bottom_nav_bg"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/space_8"
+        android:paddingEnd="@dimen/space_8">
+
+        <ImageView
+            android:id="@+id/btnEduMoreBack"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/edu_detail_back"
+            android:padding="@dimen/space_8"
+            android:src="@drawable/ic_back"
+            app:tint="@color/text_primary" />
+
+        <TextView
+            android:id="@+id/tvEduMoreTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="@string/edu_section_videos"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/text_h3"
+            android:textStyle="bold" />
+
+        <View
+            android:layout_width="40dp"
+            android:layout_height="40dp" />
+    </LinearLayout>
+
+    <!-- ===== 抖音式标签栏：视频 / 文章 ===== -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:background="@color/bottom_nav_bg"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/tabEduMoreVideo"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvEduMoreVideo"
+                android:layout_width="wrap_content"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/edu_section_videos"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/text_body"
+                android:textStyle="bold" />
+
+            <View
+                android:id="@+id/indEduMoreVideo"
+                android:layout_width="36dp"
+                android:layout_height="3dp"
+                android:layout_marginBottom="@dimen/space_2"
+                android:background="@drawable/bg_accent_bar" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tabEduMoreArticle"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvEduMoreArticle"
+                android:layout_width="wrap_content"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/edu_section_articles"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/text_body" />
+
+            <View
+                android:id="@+id/indEduMoreArticle"
+                android:layout_width="36dp"
+                android:layout_height="3dp"
+                android:layout_marginBottom="@dimen/space_2"
+                android:background="@color/divider" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/divider" />
+
+    <!-- ===== 垂直排布的全部视频 / 文章 ===== -->
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/eduMoreList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="@dimen/screen_padding"
+            android:paddingTop="@dimen/space_16"
+            android:paddingEnd="@dimen/screen_padding"
+            android:paddingBottom="@dimen/space_24" />
+    </ScrollView>
+
+    <TextView
+        android:id="@+id/tvEduMoreEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:text="@string/edu_empty"
+        android:textColor="@color/text_secondary"
+        android:textSize="@dimen/text_body"
+        android:visibility="gone" />
+</LinearLayout>

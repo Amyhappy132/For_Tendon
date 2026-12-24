@@ -73,6 +73,12 @@
             android:exported="false"
             android:screenOrientation="portrait" />
 
+        <!-- ===== 科普「更多」列表 / Edu more list ===== -->
+        <activity
+            android:name=".EduMoreActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
     </application>
 
 </manifest>
