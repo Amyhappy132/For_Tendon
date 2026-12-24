@@ -694,6 +694,7 @@ public final class BleProtocol {
     public static final int EVENT_I2C_FAILURES     = 5;
     public static final int EVENT_THERAPY_SESSION  = 6;
     public static final int EVENT_MANUAL_VIBRATE   = 7;
+    public static final int EVENT_LOW_BATTERY      = 8;
 
     /** 事件码的中文解释，供诊断弹窗与上报使用。 */
     public static String eventLabel(int code) {
@@ -705,6 +706,7 @@ public final class BleProtocol {
             case EVENT_I2C_FAILURES:    return "I2C 传感器通信失败";
             case EVENT_THERAPY_SESSION: return "理疗振动会话";
             case EVENT_MANUAL_VIBRATE:  return "手动振动";
+            case EVENT_LOW_BATTERY:     return "低电量告警";
             default: return "无";
         }
     }

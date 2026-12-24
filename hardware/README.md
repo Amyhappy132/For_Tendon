@@ -43,12 +43,33 @@ python tools/serial_watch.py COM3 10      # 抓 10 秒日志（不要用 monitor
 | 远端 MPU | 0x69（AD0 → 3V3） | `MPU1_ADDR` |
 | 加热 PWM | GPIO5 | `HeaterConfig.h` |
 | NTC 分压 | GPIO4（ADC1_CH4） | `HeaterConfig.h` |
+| 电池电压分压（可选） | GPIO0 或 GPIO1（ADC1_CH0/CH1） | `BatteryConfig.h` |
 
 启动时串口会打印两片的 `WHO_AM_I`。只出现 `0x68` 说明远端 AD0 没接 3V3。
 
 加热模块是独立的一块，接线、参数与整定见 **`docs/HEATER.md`**。
 上电默认**不加热**（`HEATER_BOOT_ENABLE=false`），由 App 的「理疗」页下发
 `0xBC` 设置帧后才开始控温；`HEATER_ENABLE` 是编译期总许可，关掉它 App 也点不动。
+
+### 电量采样（可选，需外接分压电路）
+
+当前板子没有电池电压采样电路，ABCF 状态帧 `[13]` 固定为 `255`（未知），App 诊断显示「未知」属正常，不会伪造百分比。
+要做电池版，接线与配置如下：
+
+```text
+VBAT(电池正极，LDO 之前) ──[ R_TOP 100k ]──┬── GPIO0 或 GPIO1 (ADC1)
+                                           │
+                                         [ R_BOT 100k ]
+                                           │
+                                          GND
+（可选）BATTERY_GATE_PIN ── NMOS 低侧门控，采样时接通，降低待机耗电
+```
+
+- 在 `include/BatteryConfig.h` 填 `BATTERY_ADC_PIN`（0 或 1）、`BATTERY_DIVIDER_RATIO`（100k/100k 填 `2.0`）与门控脚；
+  **不要测 3V3 轨**，LDO 稳压后读数恒定，测不出电量；GPIO2 是 strapping 脚慎用。
+- 固件每秒采样一次、按单节 LiPo 放电曲线换算百分比并低通滤波，低于 20% 发一次低电量事件
+  （ABCF `[12]` 事件码 `8`），App 诊断弹窗与 `device_event` 表均已识别。
+- 未配置 `BATTERY_ADC_PIN` 时 `Battery::percent()` 始终返回 255，现有 USB 供电板零影响。
 
 > 当前硬件状态：**NTC 还没装**。固件上电会做悬空自检，判定没装就报
 > `state=NTC未安装` 并拒绝加热（`temp` 显示 `----`，不会给假温度），

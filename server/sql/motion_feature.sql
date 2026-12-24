@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS `device_event` (
     `id`           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `user_id`      BIGINT UNSIGNED NOT NULL,
     `session_id`   VARCHAR(64)  NOT NULL DEFAULT '',
-    `event_code`   TINYINT UNSIGNED NOT NULL COMMENT '1姿势振动 2热敷变化 3校准 4NTC缺失 5I2C失败 6理疗会话 7手动振动',
+    `event_code`   TINYINT UNSIGNED NOT NULL COMMENT '1姿势振动 2热敷变化 3校准 4NTC缺失 5I2C失败 6理疗会话 7手动振动 8低电量',
     `battery_pct`  TINYINT UNSIGNED NOT NULL DEFAULT 255 COMMENT '255=未知',
     `i2c_failures` TINYINT UNSIGNED NOT NULL DEFAULT 0,
     `joint_deg`    FLOAT        NOT NULL DEFAULT 0,

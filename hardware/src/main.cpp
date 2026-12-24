@@ -4,6 +4,7 @@
 #include <math.h>
 #include "Heater.h"
 #include "AlertConfig.h"
+#include "Battery.h"
 // ============================================================
 // BLE 服务 / 特征值 UUID（必须与 Android 端完全一致）
 // ============================================================
@@ -928,8 +929,8 @@ static void updatePostureAlert(uint32_t now, float joint, float roll, float pitc
 //   [6..7]   提醒脉冲 ms uint16 LE
 //   [8..11]  当前关节角 float32 LE
 //   [12]     最近一次设备事件码（0=无 1=姿势提醒振动 2=热敷变化 3=校准完成
-//            4=NTC 未安装 5=I2C 连续失败 6=理疗会话 7=手动振动命令），发完清零
-//   [13]     电量百分比（255=未知，硬件暂无电量 ADC）
+//            4=NTC 未安装 5=I2C 连续失败 6=理疗会话 7=手动振动命令 8=低电量），发完清零
+//   [13]     电量百分比（255=未知；接好 VBAT 分压并在 BatteryConfig.h 配置引脚后生效）
 //   [14]     i2cFailStreak 当前值（0~255）
 //   [15]     CRC8 = sum[0..14] mod 256
 static void sendAlertStatus() {
@@ -956,7 +957,7 @@ static void sendAlertStatus() {
     memcpy(&buf[8], &deg, 4);
 
     buf[12] = pendingEventCode;
-    buf[13] = 255;                                  // 电量未知（无 ADC 引脚）
+    buf[13] = Battery::percent();                   // 255=未知（未接电池采样电路）
     buf[14] = (uint8_t)(i2cFailStreak > 255 ? 255 : i2cFailStreak);
     pendingEventCode = 0;                           // 本次事件已随状态帧发出
 
@@ -1252,6 +1253,7 @@ void setup() {
     Serial.println("ESP32-C3 双 MPU6050 关节姿态检测启动...");
 
     gHeater.begin();
+    Battery::begin();
     initMpu();
     initBle();
 
@@ -1423,7 +1425,13 @@ void loop() {
             sendHeaterStatus();
         }
 
-        // ---------- 姿势提醒诊断（1Hz） ----------
+        // ---------- 电池采样 + 姿势提醒诊断（1Hz） ----------
+        Battery::update();
+        if (Battery::consumeLowEvent()) {
+            pendingEventCode = 8;
+            Serial.printf("[B] 低电量告警：%u%% (%.0fmV)\n",
+                          (unsigned)Battery::percent(), Battery::voltageMv());
+        }
         sendAlertStatus();
         if (alertEnabled) {
             Serial.printf("[P] alert=on  hold=%.1f/%.1fs  over=%d  joint=%+.1f  count=%u\n",
