@@ -29,6 +29,8 @@ import android.util.Log;
 
 import androidx.core.content.ContextCompat;
 
+import com.example.tendonai.motion.WristMotionEngine;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -882,6 +884,15 @@ public final class BleManager {
         lastFrameAtMs = stamp;
         lastFrame = f;
         lastFrameElapsedMs = SystemClock.elapsedRealtime();
+
+        // 112B 原始双 IMU 扩展帧（0xBE 开启）同时喂给运动学引擎与置信门控负荷计算器；
+        // 默认 64B 帧 rawAcc0==null，走原有链路，零影响。
+        if (f.rawAcc0 != null && f.rawAcc1 != null) {
+            WristMotionEngine engine = WristMotionEngine.get(app);
+            engine.onImuFrame(f);
+            engine.addRawSample(f.receivedAtMs / 1000.0,
+                    f.rawAcc1, f.rawGyro1, f.rawAcc0, f.rawGyro0, f.jointDeg);
+        }
 
         // 帧率统计（1 秒窗口）
         long now = System.currentTimeMillis();

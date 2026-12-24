@@ -20,7 +20,9 @@ public final class WristMotionEngine {
     private static volatile WristMotionEngine sInstance;
 
     private final WristMotionTracker tracker = new WristMotionTracker();
+    private final WristLoadCalculator loadCalc = new WristLoadCalculator();
     private final SharedPreferences prefs;
+    private volatile double lastAngleDeg;
 
     public static final class Result {
         public final boolean ok;
@@ -73,6 +75,7 @@ public final class WristMotionEngine {
     public void onImuFrame(BleProtocol.ImuFrame f) {
         if (f == null) return;
         try {
+            lastAngleDeg = f.jointDeg;
             float[] q0 = f.q0, q1 = f.q1;
             if (q0 == null || q1 == null || q0.length < 4 || q1.length < 4) return;
             Quaternion qh = new Quaternion(q1[3], q1[0], q1[1], q1[2]);
@@ -138,20 +141,65 @@ public final class WristMotionEngine {
         }
     }
 
-    /** 原始双 IMU 样本输入（m/s²、deg/s、秒；同一时刻成对输入）。 */
+    /** 原始双 IMU 样本输入（m/s²、deg/s、秒；同一时刻成对输入），沿用最近一帧角度。 */
     public void addRawSample(double timestampSec,
                              float[] handAccel, float[] handGyro,
                              float[] forearmAccel, float[] forearmGyro) {
+        addRawSample(timestampSec, handAccel, handGyro, forearmAccel, forearmGyro, lastAngleDeg);
+    }
+
+    /** 原始双 IMU 样本输入，同时驱动运动学跟踪与带置信门控的负荷计算器。 */
+    public void addRawSample(double timestampSec,
+                             float[] handAccel, float[] handGyro,
+                             float[] forearmAccel, float[] forearmGyro,
+                             double thetaDeg) {
         try {
             tracker.addRawSample(timestampSec,
                     new Vec3(handAccel[0], handAccel[1], handAccel[2]),
                     new Vec3(handGyro[0], handGyro[1], handGyro[2]),
                     new Vec3(forearmAccel[0], forearmAccel[1], forearmAccel[2]),
                     new Vec3(forearmGyro[0], forearmGyro[1], forearmGyro[2]));
+            loadCalc.onSample((long) Math.round(timestampSec * 1000.0),
+                    handAccel, handGyro, forearmAccel, forearmGyro, thetaDeg);
         } catch (Throwable e) {
             tracker.recordError(e);
         }
     }
+
+    /** 负荷与损伤风险置信快照（DAER-WLIR 精简版；含 90% 蒙特卡洛区间与不可判定态）。 */
+    public JSONObject loadSnapshot() {
+        WristLoadCalculator.Result r = loadCalc.lastResult();
+        JSONObject o = new JSONObject();
+        if (r == null) {
+            try {
+                o.put("available", false);
+                o.put("reason", "尚未收到 112B 原始双 IMU 扩展帧（需通过 0xBE 开启且 MTU >= 112）");
+            } catch (Throwable ignored) { }
+            return o;
+        }
+        try {
+            o.put("available", true);
+            o.put("determinable", r.determinable);
+            o.put("reason", r.reason);
+            o.put("load_rate", r3(r.loadRate));
+            o.put("load_low90", r3(r.loadLow90));
+            o.put("load_high90", r3(r.loadHigh90));
+            o.put("dose", r3(r.dose));
+            o.put("dose_low90", r3(r.doseLow90));
+            o.put("dose_high90", r3(r.doseHigh90));
+            o.put("chi2", r3(r.chi2));
+            o.put("rel_uncertainty", r3(r.relUncertainty));
+            o.put("posture_gain", r3(r.postureGain));
+            o.put("p75_accel", r3(r.p75Accel));
+            o.put("high_flex_ratio", r3(r.highFlexRatio));
+            o.put("mc_samples", r.mcSamples);
+        } catch (Throwable e) {
+            tracker.recordError(e);
+        }
+        return o;
+    }
+
+    private static double r3(double v) { return Math.round(v * 1000.0) / 1000.0; }
 
     public JSONObject snapshot() {
         return tracker.snapshot(System.currentTimeMillis() / 1000.0);

@@ -25,7 +25,7 @@ public class WristMotionActivity extends AppCompatActivity {
 
     private WristMotionEngine engine;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private TextView tvStatus, tvHint, tvSource, tvQuality;
+    private TextView tvStatus, tvHint, tvSource, tvQuality, tvLoad;
     private TextView tvFlex, tvExt, tvRad, tvUln;
     private TextView tvRomFlex, tvRomRad, tvSpeed, tvStability, tvCompletion;
     private TextView tvMsg;
@@ -48,6 +48,7 @@ public class WristMotionActivity extends AppCompatActivity {
         tvHint = findViewById(R.id.tvWmHint);
         tvSource = findViewById(R.id.tvWmSource);
         tvQuality = findViewById(R.id.tvWmQuality);
+        tvLoad = findViewById(R.id.tvWmLoad);
         tvFlex = findViewById(R.id.tvWmFlex);
         tvExt = findViewById(R.id.tvWmExt);
         tvRad = findViewById(R.id.tvWmRad);
@@ -150,5 +151,33 @@ public class WristMotionActivity extends AppCompatActivity {
         } else {
             tvCompletion.setText("--");
         }
+
+        renderLoad();
+    }
+
+    /** 原始双 IMU 扩展帧下的负荷率、90% 蒙特卡洛区间与「不可判定」提示。 */
+    private void renderLoad() {
+        JSONObject l = engine.loadSnapshot();
+        if (l == null || !l.optBoolean("available", false)) {
+            tvLoad.setVisibility(android.view.View.GONE);
+            return;
+        }
+        tvLoad.setVisibility(android.view.View.VISIBLE);
+        if (!l.optBoolean("determinable", false)) {
+            tvLoad.setTextColor(ContextCompat.getColor(this, R.color.pain));
+            tvLoad.setText("⚠ 不可判定：" + l.optString("reason", "数据不可信")
+                    + "\nχ²=" + String.format(Locale.US, "%.2f", l.optDouble("chi2", 0.0))
+                    + " · σ/L=" + String.format(Locale.US, "%.0f%%", l.optDouble("rel_uncertainty", 0.0) * 100));
+            return;
+        }
+        tvLoad.setTextColor(ContextCompat.getColor(this, R.color.primary));
+        tvLoad.setText(String.format(Locale.US,
+                "腕负荷 L(t)=%.3f（90%% 区间 %.3f~%.3f） · 姿态增益 P(θ)=%.2f\n"
+                        + "累积剂量 D=%.3f（%.3f~%.3f） · χ²=%.2f · σ/L=%.0f%% · 蒙卡 %d 次",
+                l.optDouble("load_rate", 0), l.optDouble("load_low90", 0), l.optDouble("load_high90", 0),
+                l.optDouble("posture_gain", 1),
+                l.optDouble("dose", 0), l.optDouble("dose_low90", 0), l.optDouble("dose_high90", 0),
+                l.optDouble("chi2", 0), l.optDouble("rel_uncertainty", 0) * 100,
+                l.optInt("mc_samples", 0)));
     }
 }
