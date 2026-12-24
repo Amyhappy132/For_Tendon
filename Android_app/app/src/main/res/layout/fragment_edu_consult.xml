@@ -705,15 +705,50 @@
         android:id="@+id/splitHandle"
         android:layout_width="match_parent"
         android:layout_height="60dp"
-        android:background="@color/bg_app"
+        android:background="@drawable/bg_split_toggle"
         android:clickable="true"
         android:focusable="true">
 
         <!-- 分隔线 -->
+        <LinearLayout
+            android:id="@+id/splitToggle"
+            android:layout_width="84dp"
+            android:layout_height="56dp"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="-40dp"
+            android:background="@drawable/bg_split_toggle"
+            android:elevation="12dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingStart="4dp"
+            android:paddingTop="@dimen/space_6"
+            android:paddingEnd="40dp">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="@string/split_toggle_desc"
+                android:src="@drawable/ic_consult"
+                app:tint="@color/on_primary"
+                android:visibility="gone"/>
+
+            <TextView
+                android:id="@+id/tvSplitToggle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:gravity="center"
+                android:lineSpacingExtra="0dp"
+                android:text="@string/split_toggle_to_consult"
+                android:textColor="@color/on_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="@color/divider" />
+            android:background="@drawable/bg_split_toggle" />
 
         <LinearLayout
             android:layout_width="wrap_content"
@@ -737,39 +772,6 @@
         </LinearLayout>
 
         <!-- 咨询小窗：贴在把手右端、露半个脑袋，本身即把手的一部分 -->
-        <LinearLayout
-            android:id="@+id/splitToggle"
-            android:layout_width="84dp"
-            android:layout_height="56dp"
-            android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="-40dp"
-            android:background="@drawable/bg_split_toggle"
-            android:elevation="12dp"
-            android:gravity="center_horizontal"
-            android:orientation="vertical"
-            android:paddingStart="4dp"
-            android:paddingTop="@dimen/space_6"
-            android:paddingEnd="40dp">
-
-            <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
-                android:contentDescription="@string/split_toggle_desc"
-                android:src="@drawable/ic_consult"
-                app:tint="@color/on_primary" />
-
-            <TextView
-                android:id="@+id/tvSplitToggle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:gravity="center"
-                android:lineSpacingExtra="0dp"
-                android:text="@string/split_toggle_to_consult"
-                android:textColor="@color/on_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-        </LinearLayout>
     </FrameLayout>
 
     <!-- ================= 咨询区：与科普同容器，高度由分屏权重决定 ================= -->
