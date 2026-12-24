@@ -695,6 +695,20 @@ public final class BleProtocol {
     public static final int EVENT_THERAPY_SESSION  = 6;
     public static final int EVENT_MANUAL_VIBRATE   = 7;
 
+    /** 事件码的中文解释，供诊断弹窗与上报使用。 */
+    public static String eventLabel(int code) {
+        switch (code) {
+            case EVENT_POSTURE_VIBRATE: return "姿势提醒振动";
+            case EVENT_HEATER_CHANGED:  return "热敷状态变化";
+            case EVENT_CALIBRATED:      return "姿态校准完成";
+            case EVENT_NTC_MISSING:     return "温度探头未安装/断线";
+            case EVENT_I2C_FAILURES:    return "I2C 传感器通信失败";
+            case EVENT_THERAPY_SESSION: return "理疗振动会话";
+            case EVENT_MANUAL_VIBRATE:  return "手动振动";
+            default: return "无";
+        }
+    }
+
     /** 装置上报的姿势提醒状态。数值全部来自装置，App 不自己算。 */
     public static final class AlertStatus {
         public final boolean enabled;

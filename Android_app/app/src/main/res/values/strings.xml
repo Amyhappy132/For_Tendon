@@ -678,6 +678,8 @@
     <string name="edu_title">健康科普</string>
     <string name="edu_subtitle">科学护腕，从每天的小习惯开始</string>
     <string name="edu_search_hint">搜索视频或文章…</string>
+    <string name="edu_recommend_open">查看 ›</string>
+    <string name="edu_recommend_prefix">为你推荐 · </string>
     <string name="edu_section_videos">科普视频</string>
     <string name="edu_section_articles">科普文章</string>
     <string name="edu_more">更多 ›</string>

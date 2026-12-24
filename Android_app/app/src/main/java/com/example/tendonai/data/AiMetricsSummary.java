@@ -44,6 +44,18 @@ public final class AiMetricsSummary {
             } else {
                 sb.append("- 前臂姿态：暂无姿态数据（老固件或尚未采集）\n");
             }
+            // 动作衍生特征（MotionFeatures）：让模型看到「怎么动的」，而不只是「动了多少」
+            sb.append("- 动作特征：屈伸往复 ").append(m.cycles).append(" 次，峰值角速度 ")
+                    .append(String.format(Locale.CHINA, "%.0f", m.peakAngVel)).append("°/s，角加速度峰值 ")
+                    .append(String.format(Locale.CHINA, "%.0f", m.peakAngAcc)).append("°/s²，高频微颤 RMS ")
+                    .append(String.format(Locale.CHINA, "%.2f", m.tremorEnergy)).append("°\n");
+            sb.append(String.format(Locale.CHINA,
+                    "- 复合暴露：屈曲+侧偏 %.1f 分钟，最长不良姿态 %.1f 分钟，低负荷间歇 %.1f 分钟，数据质量 %d/100\n",
+                    m.deviationComboMs / 60000f, m.maxStaticMs / 60000f,
+                    m.restMs / 60000f, m.dataQuality));
+            if (m.dataQuality < 70) {
+                sb.append("- 数据可信度提示：质量分偏低，可能存在帧丢失或佩戴松动，建议结合佩戴状态判断\n");
+            }
         }
         sb.append("- 腕带连接状态：")
                 .append(streaming ? "已连接，正在实时采集"

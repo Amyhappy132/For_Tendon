@@ -40,6 +40,7 @@ import com.example.tendonai.VideoDetailActivity;
 import com.example.tendonai.R;
 import com.example.tendonai.ai.ChatMessage;
 import com.example.tendonai.ai.DeepSeekClient;
+import com.example.tendonai.ble.BleProtocol;
 import com.example.tendonai.data.AiMetricsSummary;
 import com.example.tendonai.data.BackendClient;
 import com.example.tendonai.data.BackendConfig;
@@ -51,6 +52,7 @@ import com.example.tendonai.data.ConsultStore;
 import com.example.tendonai.data.DailyRecord;
 import com.example.tendonai.data.EduContent;
 import com.example.tendonai.data.EduContentRepository;
+import com.example.tendonai.data.EduRecommendation;
 import com.example.tendonai.data.LanClient;
 import com.example.tendonai.data.Metrics;
 import com.example.tendonai.data.MetricsStore;
@@ -130,6 +132,10 @@ public class EduConsultFragment extends Fragment {
     /** 科普内容列表：首次来自本地缓存/内置兜底，随后由后端 /api/edu/content 刷新。 */
     private final java.util.List<EduContent> eduItems = new ArrayList<>();
     private String eduQuery = "";
+    private View eduRecommendCard;
+    private TextView tvEduRecommendReason;
+    private TextView tvEduRecommendTitle;
+    private EduContent recommendedContent;
     private View aiQuickBar;
     private View consultDoctorBar;
     private TextView tabConsultAi;
@@ -200,6 +206,9 @@ public class EduConsultFragment extends Fragment {
         articleList = view.findViewById(R.id.articleList);
         tvEduEmpty = view.findViewById(R.id.tvEduEmpty);
         etEduSearch = view.findViewById(R.id.etEduSearch);
+        eduRecommendCard = view.findViewById(R.id.eduRecommendCard);
+        tvEduRecommendReason = view.findViewById(R.id.tvEduRecommendReason);
+        tvEduRecommendTitle = view.findViewById(R.id.tvEduRecommendTitle);
         aiQuickBar = view.findViewById(R.id.aiQuickBar);
         consultDoctorBar = view.findViewById(R.id.consultDoctorBar);
         tabConsultAi = view.findViewById(R.id.tabConsultAi);
@@ -584,6 +593,11 @@ public class EduConsultFragment extends Fragment {
         // 区块右侧「更多 ›」：videos=true 走视频列表，false 走文章列表
         requireView().findViewById(R.id.btnMoreVideos).setOnClickListener(v -> showMoreDialog(true));
         requireView().findViewById(R.id.btnMoreArticles).setOnClickListener(v -> showMoreDialog(false));
+        eduRecommendCard.setOnClickListener(v -> {
+            if (recommendedContent == null) return;
+            if (recommendedContent.isVideo()) openVideo(recommendedContent);
+            else openArticle(recommendedContent);
+        });
 
         // 搜索框：只关心 afterTextChanged，实时过滤；trim() 去掉首尾空格
         etEduSearch.addTextChangedListener(new TextWatcher() {
@@ -647,6 +661,34 @@ public class EduConsultFragment extends Fragment {
             shown++;
         }
         tvEduEmpty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
+        updateRecommendation();
+    }
+
+    /**
+     * 按当前腕带指标从科普内容里挑出一条最相关的推荐并显示。
+     * 搜索时、无有效数据或云端内容未命中标签时隐藏卡片，不打扰用户。
+     */
+    private void updateRecommendation() {
+        recommendedContent = null;
+        if (eduRecommendCard == null) return;
+        if (!eduQuery.isEmpty() || eduItems.isEmpty() || !isAdded()) {
+            eduRecommendCard.setVisibility(View.GONE);
+            return;
+        }
+        MetricsStore metricsStore = MetricsStore.get(requireContext());
+        Metrics m = metricsStore.getToday();
+        BleProtocol.AlertStatus alert = metricsStore.alertStatus();
+        for (EduRecommendation.Hint hint : EduRecommendation.evaluate(m, alert)) {
+            EduContent hit = EduRecommendation.match(eduItems, hint);
+            if (hit != null) {
+                recommendedContent = hit;
+                tvEduRecommendReason.setText(getString(R.string.edu_recommend_prefix) + hint.reason);
+                tvEduRecommendTitle.setText(hit.title);
+                eduRecommendCard.setVisibility(View.VISIBLE);
+                return;
+            }
+        }
+        eduRecommendCard.setVisibility(View.GONE);
     }
 
     /**

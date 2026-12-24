@@ -1297,7 +1297,29 @@ public final class BleManager {
                 + "当前帧率：" + currentFps + " Hz\n"
                 + "重组缓存：" + assembler.buffered() + " 字节\n"
                 + "自救次数：" + stallRecoveries + "\n"
-                + "实时流：" + (isStreaming() ? "是" : "否");
+                + "实时流：" + (isStreaming() ? "是" : "否")
+                + deviceHealthLines();
+    }
+
+    /** 装置 ABCF / ABCE 状态帧中的设备健康信息（事件码、电量、I2C、热敷）。 */
+    private String deviceHealthLines() {
+        BleProtocol.AlertStatus a = alertStatus;
+        BleProtocol.HeaterStatus h = heaterStatus;
+        StringBuilder sb = new StringBuilder();
+        if (a != null) {
+            String battery = a.batteryPct == 255 ? "未知" : a.batteryPct + "%";
+            sb.append("\n设备事件：").append(BleProtocol.eventLabel(a.eventCode))
+                    .append("（码 ").append(a.eventCode).append("）\n")
+                    .append("电量：").append(battery)
+                    .append("；I2C 连续失败：").append(a.i2cFailures).append(" 次");
+        } else {
+            sb.append("\n设备事件：尚未收到 ABCF 状态帧（老固件或订阅未确认）");
+        }
+        if (h != null) {
+            sb.append("\n热敷状态：").append(h.stateText())
+                    .append(h.hasTemperature() ? String.format(java.util.Locale.CHINA, "（%.1f°C）", h.tempC) : "");
+        }
+        return sb.toString();
     }
 
     public String getSavedAddress() {
