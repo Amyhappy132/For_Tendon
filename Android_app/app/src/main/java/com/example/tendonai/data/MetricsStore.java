@@ -8,6 +8,7 @@ import android.os.SystemClock;
 
 import com.example.tendonai.ble.BleManager;
 import com.example.tendonai.ble.BleProtocol;
+import com.example.tendonai.motion.WristMotionEngine;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -198,6 +199,8 @@ public final class MetricsStore implements BleManager.Listener {
             // 于是 synced 永远停在 true —— 装置重启后参数再也同步不回去。
             main.removeCallbacks(syncAlertTask);
             PostureAlertPrefs.invalidate();
+            // 传感器断连：腕关节运动学标记离线（保留标定，恢复连接后自动继续）
+            WristMotionEngine.get(app).onSensorDisconnected();
         }
         scheduleNotify();
     }
@@ -248,6 +251,9 @@ public final class MetricsStore implements BleManager.Listener {
     @Override
     public void onFrame(BleProtocol.ImuFrame frame) {
         if (frame == null) return;
+
+        // 腕关节运动学算法包：每帧 q0/q1 送入跟踪器（异常在内部捕获，不改动原统计）
+        WristMotionEngine.get(app).onImuFrame(frame);
 
         rolloverIfNeeded();
 

@@ -179,6 +179,9 @@ public class BandFragment extends Fragment implements BleManager.Listener {
         tvRadarLabel = view.findViewById(R.id.tvRadarLabel);
         btnStartMonitor = view.findViewById(R.id.btnStartMonitor);
         btnConnectAction = view.findViewById(R.id.btnConnectAction);
+        view.findViewById(R.id.btnWristMotion).setOnClickListener(v ->
+                startActivity(new android.content.Intent(requireContext(),
+                        com.example.tendonai.WristMotionActivity.class)));
         dotBandConnected = view.findViewById(R.id.dotBandConnected);
         radarSweep = view.findViewById(R.id.radarSweep);
 
